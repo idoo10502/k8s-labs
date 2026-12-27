@@ -1,0 +1,153 @@
+# מעבדת סיכום לחלק 5 (מעבדות 23-25): החלטות ארכיטקטורה, contexts ו-GitOps בלי כלים כבדים
+lab:
+  title: "Lab 29: סיכום חלק 5 - מהמחשב שלך לפרודקשן"
+  difficulty: "Intermediate"
+  estimated_time_minutes: 35
+  initial_environment:
+    description: "מעבדה קלה שלא דורשת ArgoCD או Istio מותקנים: תרחישים מהעבודה האמיתית, ועבודה עם contexts ו-labels. namespace בשם sum5."
+    setup_commands:
+      - "kubectl create namespace sum5"
+      - "kubectl -n sum5 create deployment shop --image=nginx:1.25 --replicas=2"
+  tasks:
+    - id: 1
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "הצוות רוצה שכל שינוי בקלאסטר יעבור Code Review, יהיה אפשר לחזור אחורה בקלות, ושלאף מפתח לא יהיה kubeconfig של פרודקשן. מה הפתרון?"
+      options: ["לתת לכולם kubectl", "GitOps: ה-manifests ב-Git, שינוי דרך Pull Request, ו-ArgoCD בתוך הקלאסטר מסנכרן", "Helm install ידני מכל מחשב", "Jenkins שמריץ kubectl apply עם kubeconfig של admin"]
+      correct_answer: "GitOps: ה-manifests ב-Git, שינוי דרך Pull Request, ו-ArgoCD בתוך הקלאסטר מסנכרן"
+      hints:
+        - "Lab 23: push מול pull, ואיפה נמצאות ההרשאות"
+      solution: |
+        # Review = PR. Rollback = git revert. אין credentials מחוץ לקלאסטר (pull)
+    - id: 2
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "מישהו הריץ kubectl edit ושינה ידנית Deployment שמנוהל ע\"י ArgoCD עם selfHeal. מה יקרה?"
+      options: ["השינוי יישאר", "ArgoCD יחזיר את המצב למה שכתוב ב-Git", "ArgoCD יעשה commit של השינוי ל-Git", "ה-Deployment יימחק"]
+      correct_answer: "ArgoCD יחזיר את המצב למה שכתוב ב-Git"
+      hints:
+        - "מה מקור האמת ב-GitOps?"
+      solution: |
+        # selfHeal מתקן drift. שינוי אמיתי = commit
+    - id: 3
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "צריך להעביר 5% מהמשתמשים לגרסה חדשה, וגם לחייב הצפנה בין כל השירותים, בלי לשנות קוד. מה מתאים?"
+      options: ["שני Services", "Service Mesh (Istio): VirtualService עם weights ו-PeerAuthentication במצב STRICT", "Ingress בלבד", "HPA"]
+      correct_answer: "Service Mesh (Istio): VirtualService עם weights ו-PeerAuthentication במצב STRICT"
+      hints:
+        - "Lab 24: חלוקה לפי אחוזים ו-mTLS"
+      solution: |
+        # Service רגיל מחלק לפי מספר Pods. Mesh מחלק לפי weight ומוסיף mTLS
+    - id: 4
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "סטארטאפ עם 3 מפתחים בלי צוות תשתיות רוצה Kubernetes בענן. מה ההמלצה?"
+      options: ["kubeadm על VMs", "Managed (EKS/AKS/GKE): ה-Control Plane, etcd והשדרוגים אצל הספק", "Minikube בפרודקשן", "להריץ הכל על Node אחד"]
+      correct_answer: "Managed (EKS/AKS/GKE): ה-Control Plane, etcd והשדרוגים אצל הספק"
+      hints:
+        - "Lab 25 משימה 9: מתי Self-Managed שווה את המחיר?"
+      solution: |
+        # בלי צוות תשתיות: Managed. Self-managed רק עם סיבה חזקה (on-prem, רגולציה)
+    - id: 5
+      phase: "Imperative"
+      type: "action_check"
+      question: "צור ב-kubeconfig context חדש בשם sum5-ctx שמצביע על ה-cluster וה-user של minikube, עם namespace ברירת מחדל sum5. בדוק שהוא עובד עם --context, בלי לעבור אליו."
+      validation_script: |
+        [ "$(kubectl config view -o jsonpath='{.contexts[?(@.name=="sum5-ctx")].context.namespace}')" = "sum5" ] &&
+        kubectl --context=sum5-ctx get deploy shop >/dev/null &&
+        [ "$(kubectl config current-context)" != "sum5-ctx" ]
+      hints:
+        - "kubectl config set-context NAME עם --cluster, --user ו---namespace"
+      learn: "context = cluster + user + namespace. kubectl config set-context יוצר אחד בלי לעבור אליו. --context=NAME מריץ פקודה אחת מולו, וזו דרך בטוחה לעבוד עם כמה קלאסטרים."
+      solution: |
+        kubectl config set-context sum5-ctx --cluster=minikube --user=minikube --namespace=sum5
+        kubectl --context=sum5-ctx get deploy        # בלי -n, כי ה-namespace מוגדר ב-context
+    - id: 6
+      phase: "Imperative"
+      type: "action_check"
+      question: "הכן את sum5 ל-Mesh: סמן את ה-namespace להזרקת sidecar של Istio (גם אם Istio לא מותקן כרגע)."
+      validation_script: |
+        [ "$(kubectl get ns sum5 -o jsonpath='{.metadata.labels.istio-injection}')" = "enabled" ]
+      hints:
+        - "Lab 24 משימה 3: זה label על ה-namespace"
+      solution: |
+        kubectl label namespace sum5 istio-injection=enabled
+        # Pods קיימים יקבלו sidecar רק אחרי rollout restart (ורק אם Istio מותקן)
+    - id: 7
+      phase: "Declarative"
+      type: "action_check"
+      question: "ב-GitOps שומרים manifests ב-Git. צור את הקובץ shop.yaml בתיקיית workspace עם ה-Deployment בשם shop (nginx:1.25, 2 רפליקות), נקי מספיק כדי להחיל אותו על קלאסטר אחר (בלי status)."
+      validation_script: |
+        [ -f shop.yaml ] && grep -q "kind: Deployment" shop.yaml && grep -q "name: shop" shop.yaml &&
+        ! grep -q "^status:" shop.yaml && kubectl apply --dry-run=client -f shop.yaml >/dev/null
+      hints:
+        - "get -o yaml מוסיף status ושדות של הקלאסטר. קובץ נקי יוצאים עם dry-run"
+      solution: |
+        kubectl -n sum5 get deploy shop -o yaml > shop.yaml
+        notepad shop.yaml     # מחק את status, uid, resourceVersion ו-creationTimestamp (כמו שהוסבר ב-Lab 02)
+    - id: 8
+      phase: "Troubleshooting"
+      type: "multiple_choice"
+      question: "לפני kubectl delete namespace בעבודה עם כמה קלאסטרים (dev ו-prod), מה הדבר הראשון שבודקים?"
+      options: ["את גרסת kubectl", "באיזה context אני עכשיו: kubectl config current-context", "את ה-RAM של המחשב", "כלום"]
+      correct_answer: "באיזה context אני עכשיו: kubectl config current-context"
+      hints:
+        - "Lab 25 משימה 8"
+      solution: |
+        kubectl config current-context
+    - id: 9
+      phase: "Troubleshooting"
+      type: "action_check"
+      question: "נקה אחריך: מחק את ה-context בשם sum5-ctx מה-kubeconfig."
+      validation_script: |
+        ! kubectl config get-contexts sum5-ctx >/dev/null 2>&1
+      hints:
+        - "kubectl config יודע גם למחוק context"
+      solution: |
+        kubectl config delete-context sum5-ctx
+    - id: 10
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "אתמול הרצת kubectl config use-context prod. היום פתחת חלון טרמינל חדש והרצת kubectl delete deployment web. על איזה קלאסטר זה ירוץ?"
+      options:
+        - "על minikube, ברירת המחדל"
+        - "על אף אחד, צריך לבחור context מחדש"
+        - "על prod"
+        - "על כל הקלאסטרים"
+      correct_answer: "על prod"
+      hints:
+        - "איפה נשמר ה-context הנוכחי?"
+      solution: |
+        # ה-context נשמר בקובץ kubeconfig ולא בחלון הטרמינל. לכן בודקים current-context לפני כל מחיקה.
+    - id: 11
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "בצוות GitOps, מפתח העלה ל-repo ציבורי קובץ Secret עם סיסמה ב-base64. מה המצב?"
+      options:
+        - "הסיסמה בטוחה, היא מקודדת"
+        - "הסיסמה נחשפה, וצריך להחליף אותה"
+        - "ArgoCD יצפין את הקובץ"
+        - "Git חוסם קובצי Secret"
+      correct_answer: "הסיסמה נחשפה, וצריך להחליף אותה"
+      hints:
+        - "כמה קשה לפענח base64?"
+      solution: |
+        # כל אחד יכול לפענח base64. גם מחיקת הקובץ לא עוזרת, כי הוא נשאר בהיסטוריה של Git. לכן מחליפים את הסיסמה.
+    - id: 12
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "Application ב-ArgoCD מוגדר בלי סנכרון אוטומטי ובלי selfHeal. מישהו שינה את ה-Image עם kubectl edit. מה יקרה?"
+      options:
+        - "השינוי יישאר, ו-ArgoCD יציג OutOfSync"
+        - "ArgoCD יחזיר מיד את הקודם"
+        - "השינוי יופיע ב-Git"
+        - "kubectl edit ייחסם"
+      correct_answer: "השינוי יישאר, ו-ArgoCD יציג OutOfSync"
+      hints:
+        - "ArgoCD תמיד משווה, אבל לא תמיד מתקן"
+      solution: |
+        # בלי selfHeal, ArgoCD רק מראה שיש הבדל. הלחיצה על SYNC תחזיר את מה שכתוב ב-Git.
+  cleanup_commands:
+    - "kubectl delete namespace sum5"
+    - "kubectl config delete-context sum5-ctx >/dev/null 2>&1; echo ok"

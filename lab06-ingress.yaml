@@ -1,0 +1,384 @@
+# מבוסס על סרטון 10: Kubernetes Ingress Tutorial for Beginners
+lab:
+  title: "Lab 06: Ingress - ניתוב לפי Host ו-Path, ו-TLS"
+  difficulty: "Intermediate"
+  estimated_time_minutes: 50
+  source_videos: [10]
+  initial_environment:
+    description: "תוסף ה-Ingress של Minikube מופעל. ב-lab06 רצות שתי אפליקציות: app-a שמחזירה A ו-app-b שמחזירה B, כל אחת עם Service על פורט 80."
+    setup_commands:
+      - "minikube addons enable ingress"
+      - "kubectl -n ingress-nginx rollout status deploy/ingress-nginx-controller --timeout=180s"
+      - "kubectl create namespace lab06"
+      - |
+        for x in a b; do
+        cat <<EOF | kubectl apply -n lab06 -f -
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: app-$x}
+        spec:
+          selector: {matchLabels: {app: app-$x}}
+          template:
+            metadata: {labels: {app: app-$x}}
+            spec:
+              containers:
+              - {name: echo, image: "hashicorp/http-echo:1.0", args: ["-text=$(echo $x | tr a-z A-Z)", "-listen=:5678"], ports: [{containerPort: 5678}]}
+        ---
+        apiVersion: v1
+        kind: Service
+        metadata: {name: app-$x-svc}
+        spec: {selector: {app: app-$x}, ports: [{port: 80, targetPort: 5678}]}
+        EOF
+        done
+  helpers:
+    # פקודה לבדיקת Ingress מתוך הקלאסטר. החלף HOST ו-PATH
+    curl_ingress: "kubectl -n lab06 run chk-$RANDOM --rm -i --restart=Never --image=busybox:1.36 -- wget -qO- -T 5 --header 'Host: HOST' http://ingress-nginx-controller.ingress-nginx.svc/PATH"
+  tasks:
+    - id: 1
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "מה ההבדל בין משאב Ingress לבין Ingress Controller?"
+      options: ["אין הבדל", "Ingress הוא אוסף חוקים, וה-Controller הוא ה-Pod שמממש אותם ומקבל את התעבורה", "Controller הוא Service מסוג NodePort", "Ingress רץ רק בענן"]
+      correct_answer: "Ingress הוא אוסף חוקים, וה-Controller הוא ה-Pod שמממש אותם ומקבל את התעבורה"
+      hints:
+        - "אחד הוא רק קובץ חוקים, השני הוא תוכנה שרצה"
+      video: {id: "80Ew_fsV4rM", t: 337}
+      solution: |
+        # Ingress = rules. Ingress Controller (כאן nginx) = נקודת הכניסה שמעריכה את החוקים.
+    - id: 2
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "באיזה namespace רץ ה-Ingress Controller של Minikube?"
+      options: ["kube-system", "default", "ingress-nginx", "lab06"]
+      correct_answer: "ingress-nginx"
+      hints: ["ה-Controller הוא Pod רגיל. רשימת ה-namespaces תרמוז איפה לחפש"]
+      video: {"id": "80Ew_fsV4rM", "t": 697}
+      solution: |
+        kubectl get namespaces                 # יש namespace בשם ingress-nginx
+        kubectl get pod -n ingress-nginx       # ingress-nginx-controller-...
+        # (בסרטון הישן הוא היה ב-kube-system. בגרסאות חדשות של Minikube הוא עבר ל-ingress-nginx)
+    - id: 3
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "איזו פקודה מתקינה את ה-Ingress Controller (nginx) ב-Minikube?"
+      options: ["kubectl create ingress", "minikube addons enable ingress", "kubectl apply -f ingress.yaml", "minikube service ingress"]
+      correct_answer: "minikube addons enable ingress"
+      hints: ["ב-Minikube ה-Controller הוא add-on מובנה"]
+      video: {"id": "80Ew_fsV4rM", "t": 660}
+      solution: |
+        minikube addons enable ingress   # כבר הורץ בהקמת הסביבה
+    - id: 4
+      phase: "Declarative"
+      type: "action_check"
+      question: "כתוב קובץ simple.yaml עם Ingress בשם simple, שמנתב כל בקשה ל-host בשם a.lab06.local אל app-a-svc בפורט 80, והחל אותו."
+      specs: ["Name: simple", "host: a.lab06.local -> app-a-svc:80"]
+      validation_script: |
+        kubectl -n lab06 run chk-$RANDOM --rm -i --restart=Never --image=busybox:1.36 -- wget -qO- -T 5 --header 'Host: a.lab06.local' http://ingress-nginx-controller.ingress-nginx.svc/ | grep -qx A
+      hints:
+        - |
+            כמו ה-Ingress של ה-dashboard בסרטון: rules עם host, ותחת http.paths ה-backend
+            שלד:
+            apiVersion: networking.k8s.io/v1
+            kind: Ingress
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              ingressClassName: ___
+              rules:
+              - host: ___
+                http:
+                  paths:
+                  - path: ___
+                    pathType: ___
+                    backend:
+                      service:
+                        name: ___
+                        port:
+                          number: ___
+      learn: "מעבר לסרטון: ב-Kubernetes החדש לכל path צריך pathType (בדרך כלל Prefix), וה-backend כתוב כ-service.name ו-service.port.number. ingressClassName: nginx אומר איזה Controller מטפל ב-Ingress."
+      video: {"id": "80Ew_fsV4rM", "t": 776}
+      solution: |
+        notepad simple.yaml
+
+        apiVersion: networking.k8s.io/v1
+        kind: Ingress
+        metadata:
+          name: simple
+          namespace: lab06
+        spec:
+          ingressClassName: nginx
+          rules:
+            - host: a.lab06.local
+              http:
+                paths:
+                  - path: /
+                    pathType: Prefix
+                    backend:
+                      service:
+                        name: app-a-svc
+                        port:
+                          number: 80
+
+        kubectl apply -f simple.yaml
+        kubectl get ingress -n lab06
+    - id: 5
+      phase: "Imperative"
+      type: "multiple_choice"
+      question: "כדי לפתוח את a.lab06.local בדפדפן מהמחשב שלך, מה חסר?"
+      options: ["כלום", "רשומה בקובץ hosts שמצביעה על ה-IP של minikube (או 127.0.0.1 עם minikube tunnel)", "Service מסוג LoadBalancer לכל אפליקציה", "תעודת TLS"]
+      correct_answer: "רשומה בקובץ hosts שמצביעה על ה-IP של minikube (או 127.0.0.1 עם minikube tunnel)"
+      hints:
+        - "הדפדפן צריך לדעת לאיזה IP לשלוח את a.lab06.local"
+      video: {"id": "80Ew_fsV4rM", "t": 901}
+      learn: "ב-Windows עם הדרייבר docker, ה-IP של Minikube לא נגיש מהמחשב. minikube tunnel (בחלון נפרד) מעביר את התעבורה מ-127.0.0.1 אל ה-Ingress."
+      solution: |
+        kubectl get ingress -n lab06    # עמודת ADDRESS
+        # כמו בסרטון: בקובץ hosts מוסיפים שורה: <ADDRESS> a.lab06.local
+        # בווינדוס עם דרייבר docker: מריצים minikube tunnel, ובקובץ hosts: 127.0.0.1 a.lab06.local
+    - id: 6
+      phase: "Declarative"
+      type: "action_check"
+      question: "כתוב Ingress בשם paths עם host אחד, myapp.lab06.local, שמנתב /a ל-app-a-svc ו-/b ל-app-b-svc."
+      specs:
+        - "Name: paths"
+        - "host: myapp.lab06.local"
+        - "/a -> app-a-svc, /b -> app-b-svc (pathType: Prefix)"
+      validation_script: |
+        r() { kubectl -n lab06 run chk-$RANDOM --rm -i --restart=Never --image=busybox:1.36 -- wget -qO- -T 5 --header 'Host: myapp.lab06.local' "http://ingress-nginx-controller.ingress-nginx.svc/$1"; }
+        r a | grep -qx A && r b | grep -qx B
+      hints:
+        - |
+            host אחד, כמה paths תחתיו
+            שלד:
+            apiVersion: networking.k8s.io/v1
+            kind: Ingress
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              ingressClassName: ___
+              rules:
+              - host: ___
+                http:
+                  paths:
+                  - path: ___
+                    pathType: ___
+                    backend:
+                      service:
+                        name: ___
+                        port:
+                          number: ___
+                  - path: ___
+                    pathType: ___
+                    backend:
+                      service:
+                        name: ___
+                        port:
+                          number: ___
+      video: {"id": "80Ew_fsV4rM", "t": 1117}
+      solution: |
+        apiVersion: networking.k8s.io/v1
+        kind: Ingress
+        metadata: {name: paths, namespace: lab06}
+        spec:
+          ingressClassName: nginx
+          rules:
+          - host: myapp.lab06.local
+            http:
+              paths:
+              - {path: /a, pathType: Prefix, backend: {service: {name: app-a-svc, port: {number: 80}}}}
+              - {path: /b, pathType: Prefix, backend: {service: {name: app-b-svc, port: {number: 80}}}}
+    - id: 7
+      phase: "Declarative"
+      type: "action_check"
+      question: "כתוב Ingress בשם subdomains שמנתב a.myapp.lab06.local ל-app-a-svc ו-b.myapp.lab06.local ל-app-b-svc."
+      specs:
+        - "Name: subdomains"
+        - "two hosts, path /"
+      validation_script: |
+        r() { kubectl -n lab06 run chk-$RANDOM --rm -i --restart=Never --image=busybox:1.36 -- wget -qO- -T 5 --header "Host: $1" http://ingress-nginx-controller.ingress-nginx.svc/; }
+        r a.myapp.lab06.local | grep -qx A && r b.myapp.lab06.local | grep -qx B
+      hints:
+        - |
+            כאן כל host מקבל rule משלו
+            שלד:
+            apiVersion: networking.k8s.io/v1
+            kind: Ingress
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              ingressClassName: ___
+              rules:
+              - host: ___
+                http:
+                  paths:
+                  - path: ___
+                    pathType: ___
+                    backend:
+                      service:
+                        name: ___
+                        port:
+                          number: ___
+              - host: ___
+                http:
+                  paths:
+                  - path: ___
+                    pathType: ___
+                    backend:
+                      service:
+                        name: ___
+                        port:
+                          number: ___
+      video: {"id": "80Ew_fsV4rM", "t": 1209}
+      solution: |
+        apiVersion: networking.k8s.io/v1
+        kind: Ingress
+        metadata: {name: subdomains, namespace: lab06}
+        spec:
+          ingressClassName: nginx
+          rules:
+          - host: a.myapp.lab06.local
+            http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: app-a-svc, port: {number: 80}}}}]}
+          - host: b.myapp.lab06.local
+            http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: app-b-svc, port: {number: 80}}}}]}
+    - id: 8
+      phase: "Declarative"
+      type: "action_check"
+      question: "הוסף HTTPS ל-Ingress בשם paths: צור תעודה self-signed, שמור אותה ב-Secret בשם myapp-tls, והוסף סעיף tls."
+      specs:
+        - "Secret: myapp-tls (type kubernetes.io/tls, ב-lab06)"
+        - "tls.hosts: myapp.lab06.local"
+      validation_script: |
+        [ "$(kubectl -n lab06 get secret myapp-tls -o jsonpath='{.type}')" = "kubernetes.io/tls" ] &&
+        [ "$(kubectl -n lab06 get ingress paths -o jsonpath='{.spec.tls[0].secretName}')" = "myapp-tls" ]
+      hints:
+        - |
+            Secret מסוג kubernetes.io/tls עם tls.crt ו-tls.key מקודדים ב-base64, ובקובץ ה-Ingress סעיף tls מעל rules
+            שלד:
+            apiVersion: v1
+            kind: Secret
+            metadata:
+              name: ___
+              namespace: ___
+            type: ___
+            data:
+              tls.crt: ___
+              tls.key: ___
+      learn: "את התעודה עצמה Nana לא מייצרת בסרטון. מייצרים תעודה לתרגול עם openssl (פקודה ראשונה בפתרון), ואז מקודדים את התוכן ב-base64 כמו שעשינו ל-Secret ב-Lab 03."
+      video: {"id": "80Ew_fsV4rM", "t": 1260}
+      optional: true
+      solution: |
+        openssl req -x509 -nodes -days 30 -newkey rsa:2048 -keyout tls.key -out tls.crt -subj "/CN=myapp.lab06.local"
+        base64 -w0 tls.crt     # העתק את הפלט
+        base64 -w0 tls.key     # העתק את הפלט
+        notepad myapp-tls.yaml
+
+        apiVersion: v1
+        kind: Secret
+        metadata:
+          name: myapp-tls
+          namespace: lab06
+        type: kubernetes.io/tls
+        data:
+          tls.crt: <הפלט של base64 tls.crt>
+          tls.key: <הפלט של base64 tls.key>
+
+        kubectl apply -f myapp-tls.yaml
+        # בקובץ ה-Ingress של paths, מעל rules:
+        #   tls:
+        #     - hosts:
+        #         - myapp.lab06.local
+        #       secretName: myapp-tls
+    - id: 9
+      phase: "Troubleshooting"
+      type: "action_check"
+      pre_task_commands:
+        - "kubectl -n lab06 create ingress broken --class=nginx --rule='c.lab06.local/*=app-c-svc:80'"
+      question: "הבקשות ל-c.lab06.local מחזירות שגיאה. הצוות רוצה שהכתובת הזו תגיע ל-app-b. תקן את ה-Ingress בשם broken."
+      validation_script: |
+        kubectl -n lab06 run chk-$RANDOM --rm -i --restart=Never --image=busybox:1.36 -- wget -qO- -T 5 --header 'Host: c.lab06.local' http://ingress-nginx-controller.ingress-nginx.svc/ | grep -qx B
+      hints:
+        - "describe ingress מראה לאן כל חוק מפנה, ואם ה-backend קיים"
+      video: {"id": "80Ew_fsV4rM", "t": 975}
+      solution: |
+        kubectl -n lab06 describe ingress broken   # הבקאנד app-c-svc לא קיים
+        kubectl -n lab06 edit ingress broken       # name: app-c-svc -> app-b-svc
+    - id: 10
+      phase: "Troubleshooting"
+      type: "action_check"
+      pre_task_commands:
+        - "kubectl -n lab06 create ingress wrongport --class=nginx --rule='d.lab06.local/*=app-a-svc:8080'"
+      question: "גם d.lab06.local לא עובד, למרות שה-Service קיים. תקן את ה-Ingress בשם wrongport."
+      validation_script: |
+        kubectl -n lab06 run chk-$RANDOM --rm -i --restart=Never --image=busybox:1.36 -- wget -qO- -T 5 --header 'Host: d.lab06.local' http://ingress-nginx-controller.ingress-nginx.svc/ | grep -qx A
+      hints:
+        - "ה-Service קיים, אבל האם הפורט ב-Ingress נכון?"
+      video: {"id": "80Ew_fsV4rM", "t": 975}
+      solution: |
+        kubectl -n lab06 describe ingress wrongport   # app-a-svc:8080
+        kubectl -n lab06 get svc                       # app-a-svc מאזין על 80
+        kubectl -n lab06 edit ingress wrongport       # number: 8080 -> 80
+    - id: 11
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "בקלאסטר חדש, שאין בו Ingress Controller, החלת קובץ Ingress תקין. מה יקרה?"
+      options:
+        - "ה-Ingress ייווצר, אבל אף בקשה לא תנותב"
+        - "apply ייכשל עם שגיאה"
+        - "Kubernetes יתקין Controller לבד"
+        - "ה-Ingress יעבוד, אבל רק ב-HTTP"
+      correct_answer: "ה-Ingress ייווצר, אבל אף בקשה לא תנותב"
+      hints:
+        - "מי קורא את החוקים שכתובים ב-Ingress?"
+      video: {id: "80Ew_fsV4rM", t: 337}
+      solution: |
+        # Ingress הוא רק חוקים. בלי Controller שיממש אותם, הם יושבים בקלאסטר ולא עושים כלום.
+    - id: 12
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "יש Ingress אחד, רק ל-host בשם shop.local. הגיעה ל-Ingress Controller בקשה ל-other.local, שאין לה שום חוק. מה הגולש יקבל?"
+      options:
+        - "את האתר של shop.local"
+        - "הפניה אוטומטית ל-shop.local"
+        - "כלום, ה-Controller יקרוס"
+        - "404 מה-default backend"
+      correct_answer: "404 מה-default backend"
+      hints:
+        - "מי מטפל בבקשה שלא מתאימה לאף חוק?"
+      video: {id: "80Ew_fsV4rM", t: 975}
+      solution: |
+        # בקשה בלי חוק מתאים מגיעה ל-default backend, שמחזיר 404.
+    - id: 13
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "לאפליקציה יש Service מסוג ClusterIP, ורוצים שגולשים יגיעו אליה דרך Ingress. מה צריך לשנות ב-Service?"
+      options:
+        - "לשנות ל-LoadBalancer"
+        - "לשנות ל-NodePort"
+        - "כלום, ה-Ingress Controller פונה אליו מתוך הקלאסטר"
+        - "למחוק אותו, כי Ingress מחליף Service"
+      correct_answer: "כלום, ה-Ingress Controller פונה אליו מתוך הקלאסטר"
+      hints:
+        - "איפה רץ ה-Ingress Controller?"
+      video: {id: "80Ew_fsV4rM", t: 776}
+      solution: |
+        # ה-Controller הוא Pod בתוך הקלאסטר, ולכן ClusterIP מספיק. רק ה-Controller צריך להיות חשוף החוצה.
+    - id: 14
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "יצרת Secret עם תעודת TLS ב-namespace בשם default. ה-Ingress שמפנה אליו נמצא ב-lab06. מה יקרה?"
+      options:
+        - "HTTPS יעבוד כרגיל"
+        - "ה-Ingress לא ימצא את התעודה, כי היא חייבת להיות באותו namespace"
+        - "ה-Secret יועתק אוטומטית ל-lab06"
+        - "ה-Ingress יעבור ל-default"
+      correct_answer: "ה-Ingress לא ימצא את התעודה, כי היא חייבת להיות באותו namespace"
+      hints:
+        - "Secret שייך ל-namespace. מי יכול להשתמש בו?"
+      video: {id: "80Ew_fsV4rM", t: 1260}
+      solution: |
+        # ה-Secret של TLS חייב להיות באותו namespace כמו ה-Ingress. אחרת הגולש יקבל תעודת ברירת מחדל לא מתאימה ואזהרה בדפדפן.
+  cleanup_commands:
+    - "kubectl delete namespace lab06"

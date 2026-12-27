@@ -1,0 +1,299 @@
+# מבוסס על סרטון 17 (Setup Prometheus Monitoring using Helm and Prometheus Operator) וסרטון 21 (Prometheus Exporter)
+# הערה: מעבדה כבדה. מומלץ minikube start --cpus=4 --memory=8g
+lab:
+  title: "Lab 12: ניטור עם Prometheus Operator ו-MongoDB Exporter"
+  difficulty: "Advanced"
+  estimated_time_minutes: 65
+  source_videos: [17, 21]
+  initial_environment:
+    description: "helm מותקן. שני namespaces ריקים: lab12-monitoring לסטאק הניטור ו-lab12-app לאפליקציה."
+    setup_commands:
+      - "helm repo add prometheus-community https://prometheus-community.github.io/helm-charts"
+      - "helm repo update"
+      - "kubectl create namespace lab12-monitoring"
+      - "kubectl create namespace lab12-app"
+  helpers:
+    # שאילתה ל-Prometheus מתוך הקלאסטר. החלף QUERY
+    prom_query: "kubectl -n lab12-monitoring run chk-$RANDOM --rm -i --restart=Never --image=curlimages/curl:8.10.1 -- curl -s 'http://monitoring-kube-prometheus-prometheus:9090/api/v1/query' --data-urlencode 'query=QUERY'"
+  tasks:
+    - id: 1
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "מה התפקיד של Operator, לפי הסרטון על Prometheus Operator?"
+      options: ["להחליף את kubectl", "לולאת שליטה שמנהלת אפליקציה מורכבת (כמו Prometheus) לפי ידע תפעולי שמקודד בתוכה", "לנטר Nodes בלבד", "לבנות Images"]
+      correct_answer: "לולאת שליטה שמנהלת אפליקציה מורכבת (כמו Prometheus) לפי ידע תפעולי שמקודד בתוכה"
+      hints:
+        - "Nana מסבירה Operator כמשהו שמחליף את האדם שמתפעל את האפליקציה"
+      video: {id: "QoDqxm7ybLc", t: 101}
+      solution: |
+        # Operator = custom control loop + CRDs (Prometheus, ServiceMonitor, Alertmanager...)
+    - id: 2
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "מה עושה Exporter?"
+      options: ["מוחק מטריקות ישנות", "מתרגם מטריקות של אפליקציה צד שלישי לפורמט ש-Prometheus יודע לאסוף, וחושף אותן ב-/metrics", "שולח התראות", "מציג גרפים"]
+      correct_answer: "מתרגם מטריקות של אפליקציה צד שלישי לפורמט ש-Prometheus יודע לאסוף, וחושף אותן ב-/metrics"
+      hints:
+        - "MongoDB לא מדבר בשפה של Prometheus"
+      video: {id: "QoDqxm7ybLc", t: 382}
+      solution: |
+        # Exporter = מתרגם + endpoint של /metrics
+    - id: 3
+      phase: "Imperative"
+      type: "action_check"
+      question: "התקן את kube-prometheus-stack כ-release בשם monitoring ב-lab12-monitoring."
+      specs:
+        - "Release: monitoring"
+        - "Chart: prometheus-community/kube-prometheus-stack"
+      validation_script: |
+        helm -n lab12-monitoring status monitoring | grep -q 'STATUS: deployed' &&
+        kubectl -n lab12-monitoring wait pod -l app.kubernetes.io/name=prometheus --for=condition=Ready --timeout=300s &&
+        kubectl -n lab12-monitoring rollout status deploy/monitoring-grafana --timeout=300s
+      hints:
+        - "ה-repo כבר נוסף בהקמה"
+      video: {"id": "QoDqxm7ybLc", "t": 196}
+      solution: |
+        helm install monitoring prometheus-community/kube-prometheus-stack -n lab12-monitoring
+    - id: 4
+      phase: "Imperative"
+      type: "multiple_choice"
+      question: "בדוק את ה-Prometheus שנוצר. איזה Label צריך להיות על ServiceMonitor כדי שה-Prometheus הזה ימצא אותו?"
+      options: ["app: prometheus", "release: monitoring", "monitor: true", "team: ops"]
+      correct_answer: "release: monitoring"
+      hints:
+        - "משאב Prometheus מגדיר איזה ServiceMonitors לקחת"
+      video: {"id": "mLPg49b33sA", "t": 430}
+      solution: |
+        kubectl -n lab12-monitoring get prometheus
+        kubectl -n lab12-monitoring get prometheus <name> -o yaml   # serviceMonitorSelector.matchLabels: release: monitoring
+    - id: 5
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "פתח את Grafana בדפדפן עם port-forward (פורט 3000) והתחבר כ-admin. מה סיסמת ברירת המחדל שה-Chart מגדיר?"
+      hints: ["Nana מוצאת את הסיסמה בתיעוד של ה-Chart. ה-Pod של grafana מאזין על פורט 3000"]
+      learn: "port-forward רץ עד Ctrl+C, לכן פתח בשבילו חלון טרמינל נוסף (או הוסף & בסוף הפקודה)."
+      video: {"id": "QoDqxm7ybLc", "t": 1192}
+      options: ["admin", "prom-operator", "grafana", "password"]
+      correct_answer: "prom-operator"
+      solution: |
+        kubectl -n lab12-monitoring port-forward deployment/monitoring-grafana 3000
+        # בדפדפן: http://localhost:3000  משתמש: admin  סיסמה: prom-operator
+    - id: 6
+      phase: "Declarative"
+      type: "action_check"
+      question: "כתוב קובץ mongodb.yaml עם Deployment בשם mongodb (mongo:6.0, בלי סיסמה, containerPort 27017) ו-Service בשם mongodb-service על פורט 27017, מופרדים ב- ---, והחל אותו ב-lab12-app."
+      specs:
+        - "Deployment: mongodb"
+        - "Service: mongodb-service:27017"
+      validation_script: |
+        kubectl -n lab12-app rollout status deploy/mongodb --timeout=180s &&
+        [ -n "$(kubectl -n lab12-app get endpoints mongodb-service -o jsonpath='{.subsets[0].addresses[0].ip}')" ]
+      hints:
+        - |
+            אותו מבנה כמו mongo.yaml מ-Lab 03, בלי משתני הסביבה
+            שלד:
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: ___
+              labels:
+                app: ___
+            spec:
+              replicas: ___
+              selector:
+                matchLabels:
+                  app: ___
+              template:
+                metadata:
+                  labels:
+                    app: ___
+                spec:
+                  containers:
+                  - name: ___
+                    image: ___
+                    ports:
+                    - containerPort: ___
+            ---
+            apiVersion: v1
+            kind: Service
+            metadata:
+              name: ___
+            spec:
+              selector:
+                app: ___
+              ports:
+              - protocol: ___
+                port: ___
+                targetPort: ___
+      video: {"id": "mLPg49b33sA", "t": 500}
+      solution: |
+        notepad mongodb.yaml
+
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata:
+          name: mongodb
+          labels:
+            app: mongodb
+        spec:
+          replicas: 1
+          selector:
+            matchLabels:
+              app: mongodb
+          template:
+            metadata:
+              labels:
+                app: mongodb
+            spec:
+              containers:
+                - name: mongodb
+                  image: mongo:6.0
+                  ports:
+                    - containerPort: 27017
+        ---
+        apiVersion: v1
+        kind: Service
+        metadata:
+          name: mongodb-service
+        spec:
+          selector:
+            app: mongodb
+          ports:
+            - protocol: TCP
+              port: 27017
+              targetPort: 27017
+
+        kubectl -n lab12-app apply -f mongodb.yaml
+    - id: 7
+      phase: "Declarative"
+      type: "action_check"
+      question: "התקן את ה-Chart בשם prometheus-mongodb-exporter כ-release בשם mongodb-exporter ב-lab12-app, עם קובץ values שמצביע על המסד ומפעיל ServiceMonitor עם ה-Label הנכון."
+      specs:
+        - "Release: mongodb-exporter"
+        - "mongodb.uri: mongodb://mongodb-service:27017"
+        - "serviceMonitor.enabled: true"
+        - "serviceMonitor.additionalLabels.release: monitoring"
+      validation_script: |
+        kubectl -n lab12-app rollout status deploy/mongodb-exporter-prometheus-mongodb-exporter --timeout=180s &&
+        kubectl -n lab12-app get servicemonitor -l release=monitoring -o name | grep -q .
+      hints:
+        - "Chart של exporter מקבל values: כתובת המסד והפעלת ServiceMonitor"
+      video: {id: "mLPg49b33sA", t: 894}
+      solution: |
+        notepad exporter-values.yaml
+
+        mongodb:
+          uri: "mongodb://mongodb-service:27017"
+        serviceMonitor:
+          enabled: true
+          additionalLabels:
+            release: monitoring
+
+        helm install mongodb-exporter prometheus-community/prometheus-mongodb-exporter -n lab12-app -f exporter-values.yaml
+    - id: 8
+      phase: "Declarative"
+      type: "action_check"
+      question: "ודא ש-Prometheus אוסף את המטריקות: השאילתה mongodb_up צריכה להחזיר 1. (בדפדפן: port-forward ל-9090 ו-Status > Targets)"
+      validation_script: |
+        kubectl -n lab12-monitoring run chk-$RANDOM --rm -i --restart=Never --image=curlimages/curl:8.10.1 -- curl -s 'http://monitoring-kube-prometheus-prometheus:9090/api/v1/query' --data-urlencode 'query=mongodb_up' | grep -q '"1"\]'
+      hints:
+        - "Prometheus סורק כל 30 שניות בערך"
+      video: {"id": "mLPg49b33sA", "t": 206}
+      solution: |
+        kubectl -n lab12-monitoring port-forward svc/monitoring-kube-prometheus-prometheus 9090
+        # http://localhost:9090 -> mongodb_up
+    - id: 9
+      phase: "Troubleshooting"
+      type: "action_check"
+      pre_task_commands:
+        - "kubectl -n lab12-app label servicemonitor -l app.kubernetes.io/name=prometheus-mongodb-exporter release=prometheus --overwrite"
+      question: "ה-Target של MongoDB נעלם מ-Prometheus. מצא מה השתנה ותקן (אל תתקין מחדש)."
+      validation_script: |
+        kubectl -n lab12-app get servicemonitor -l release=monitoring -o name | grep -q . && sleep 60 &&
+        kubectl -n lab12-monitoring run chk-$RANDOM --rm -i --restart=Never --image=curlimages/curl:8.10.1 -- curl -s 'http://monitoring-kube-prometheus-prometheus:9090/api/v1/query' --data-urlencode 'query=mongodb_up' | grep -q '"1"\]'
+      hints: ["Prometheus מוצא ServiceMonitor לפי label. איזה ערך יש לו עכשיו?"]
+      video: {"id": "mLPg49b33sA", "t": 361}
+      solution: |
+        kubectl -n lab12-app get servicemonitor
+        kubectl -n lab12-app edit servicemonitor <name>   # תחת metadata.labels: release: prometheus -> release: monitoring
+    - id: 10
+      phase: "Troubleshooting"
+      type: "action_check"
+      pre_task_commands:
+        - "for sm in $(kubectl -n lab12-app get servicemonitor -l app.kubernetes.io/name=prometheus-mongodb-exporter -o name); do kubectl -n lab12-app patch $sm --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/endpoints/0/port\",\"value\":\"metric\"}]'; done"
+      question: "שוב אין מטריקות של MongoDB, אבל הפעם ה-Label תקין. מצא ותקן."
+      validation_script: |
+        sm=$(kubectl -n lab12-app get servicemonitor -l app.kubernetes.io/name=prometheus-mongodb-exporter -o name | head -1) &&
+        port=$(kubectl -n lab12-app get $sm -o jsonpath='{.spec.endpoints[0].port}') &&
+        kubectl -n lab12-app get svc -l app.kubernetes.io/name=prometheus-mongodb-exporter -o jsonpath='{.items[0].spec.ports[*].name}' | grep -qw "$port"
+      hints: ["ServiceMonitor מפנה לפורט של ה-Service לפי השם שלו. השווה את השמות"]
+      video: {"id": "mLPg49b33sA", "t": 361}
+      solution: |
+        kubectl -n lab12-app get svc
+        kubectl -n lab12-app describe svc <exporter-svc>   # Port: metrics ...
+        kubectl -n lab12-app edit servicemonitor <name>    # endpoints: port: metric -> metrics
+    - id: 11
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ה-MongoDB Exporter רץ, אבל MongoDB עצמו נפל. מה תראה ב-Prometheus?"
+      options:
+        - "ה-Target ב-DOWN ואין מטריקות"
+        - "ה-Target ב-UP, אבל mongodb_up מחזיר 0"
+        - "ה-Target ב-UP ו-mongodb_up מחזיר 1"
+        - "ה-Target נעלם מהרשימה"
+      correct_answer: "ה-Target ב-UP, אבל mongodb_up מחזיר 0"
+      hints:
+        - "את מי Prometheus שואל: את MongoDB או את ה-Exporter?"
+      learn: "Target ב-UP אומר ש-Prometheus הצליח לקרוא את /metrics של ה-Exporter. mongodb_up אומר אם ה-Exporter הצליח להתחבר למסד."
+      video: {id: "QoDqxm7ybLc", t: 382}
+      solution: |
+        # ה-Exporter חי, ולכן ה-Target ב-UP. הוא לא מצליח להתחבר למסד, ולכן mongodb_up הוא 0.
+    - id: 12
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "מחקת בטעות את ה-StatefulSet של Prometheus, שה-Prometheus Operator יצר. מה יקרה?"
+      options:
+        - "ה-Operator ייצור אותו מחדש"
+        - "Prometheus ייעלם עד להתקנה מחדש"
+        - "כל ה-release יימחק"
+        - "Grafana תחליף אותו"
+      correct_answer: "ה-Operator ייצור אותו מחדש"
+      hints:
+        - "מה עושה לולאת השליטה של Operator?"
+      video: {id: "QoDqxm7ybLc", t: 101}
+      solution: |
+        # ה-Operator משווה כל הזמן בין המצב הרצוי למצב בפועל, ומשלים את מה שחסר.
+    - id: 13
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "פתחת את Grafana עם kubectl port-forward, ואז לחצת Ctrl+C בטרמינל. מה יקרה?"
+      options:
+        - "ה-Pod של Grafana ייעצר"
+        - "ה-Service של Grafana יימחק"
+        - "Grafana תישאר זמינה ב-localhost:3000"
+        - "הדף בדפדפן יפסיק להגיב, אבל Grafana תמשיך לרוץ בקלאסטר"
+      correct_answer: "הדף בדפדפן יפסיק להגיב, אבל Grafana תמשיך לרוץ בקלאסטר"
+      hints:
+        - "מה port-forward באמת עושה?"
+      video: {id: "QoDqxm7ybLc", t: 1192}
+      solution: |
+        # port-forward הוא רק צינור זמני מהמחשב שלך ל-Pod. סגירה שלו לא משפיעה על הקלאסטר.
+    - id: 14
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "בקלאסטר שלא הותקן בו Prometheus Operator, החלת קובץ עם kind: ServiceMonitor. מה יקרה?"
+      options:
+        - "ה-ServiceMonitor ייווצר ויחכה"
+        - "Kubernetes יתקין את Prometheus"
+        - "שגיאה: Kubernetes לא מכיר את הסוג ServiceMonitor"
+        - "ייווצר Service רגיל"
+      correct_answer: "שגיאה: Kubernetes לא מכיר את הסוג ServiceMonitor"
+      hints:
+        - "מי מוסיף לקלאסטר את הסוג ServiceMonitor?"
+      video: {id: "QoDqxm7ybLc", t: 196}
+      solution: |
+        # ServiceMonitor הוא CRD שמגיע עם ה-Operator. בלעדיו מקבלים: no matches for kind "ServiceMonitor".
+  cleanup_commands:
+    - "helm uninstall mongodb-exporter -n lab12-app"
+    - "helm uninstall monitoring -n lab12-monitoring"
+    - "kubectl delete namespace lab12-app lab12-monitoring"

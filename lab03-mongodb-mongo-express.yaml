@@ -1,0 +1,432 @@
+# מבוסס על סרטון 8: Complete Application Deployment using Kubernetes Components
+lab:
+  title: "Lab 03: פריסת אפליקציה מלאה - MongoDB ו-Mongo Express"
+  difficulty: "Intermediate"
+  estimated_time_minutes: 50
+  source_videos: [8]
+  initial_environment:
+    description: "namespace ריק בשם lab03. בסוף המעבדה תהיה בו אפליקציה מלאה: מסד נתונים פנימי וממשק ווב חיצוני, עם Secret ו-ConfigMap."
+    setup_commands:
+      - "kubectl create namespace lab03"
+  tasks:
+    - id: 1
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ערכים ב-Secret נשמרים ב-base64. מה זה אומר מבחינת אבטחה?"
+      options: ["הם מוצפנים ובטוחים", "זה רק קידוד, כל מי שקורא את ה-Secret יכול לפענח", "אי אפשר לקרוא אותם בכלל", "רק המאסטר יכול לפענח"]
+      correct_answer: "זה רק קידוד, כל מי שקורא את ה-Secret יכול לפענח"
+      hints:
+        - "האם base64 דורש מפתח כדי לפענח?"
+      learn: "base64 הוא קידוד בלבד, לא הצפנה. כל מי שיכול לקרוא את ה-Secret יכול לפענח. אבטחה אמיתית: הרשאות RBAC, Encryption at Rest, או כלי חיצוני (Vault)."
+      video: {"id": "EQNO_kM96Mo", "t": 447}
+      solution: |
+        # base64 הוא קידוד, לא הצפנה. הצפנה דורשת הגדרה נפרדת (encryption at rest / כלי חיצוני).
+    - id: 2
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "איזה סוג Service מתאים ל-MongoDB, שרק Mongo Express צריך לגשת אליו מתוך הקלאסטר?"
+      options: ["ClusterIP", "NodePort", "LoadBalancer", "ExternalName"]
+      correct_answer: "ClusterIP"
+      hints:
+        - "המסד צריך להיות נגיש רק מתוך הקלאסטר"
+      video: {"id": "EQNO_kM96Mo", "t": 753}
+      solution: |
+        # ClusterIP - נגיש רק מתוך הקלאסטר
+    - id: 3
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "באיזה משתנה סביבה Mongo Express מקבל את הכתובת של שרת ה-MongoDB?"
+      options: ["MONGO_URL", "ME_CONFIG_MONGODB_SERVER", "DATABASE_HOST", "MONGO_INITDB_ROOT_USERNAME"]
+      correct_answer: "ME_CONFIG_MONGODB_SERVER"
+      hints:
+        - "Mongo Express מקבל את ההגדרות שלו ממשתני סביבה"
+      video: {"id": "EQNO_kM96Mo", "t": 1084}
+      solution: |
+        # ME_CONFIG_MONGODB_SERVER, ME_CONFIG_MONGODB_ADMINUSERNAME, ME_CONFIG_MONGODB_ADMINPASSWORD
+    - id: 4
+      phase: "Declarative"
+      type: "action_check"
+      question: "כתוב קובץ mongo-secret.yaml עם Secret בשם mongodb-secret שמחזיק את שם המשתמש והסיסמה של ה-root (מקודדים ב-base64), והחל אותו."
+      specs:
+        - "Name: mongodb-secret"
+        - "mongo-root-username: admin"
+        - "mongo-root-password: pass123"
+      validation_script: |
+        [ "$(kubectl -n lab03 get secret mongodb-secret -o jsonpath='{.data.mongo-root-username}' | base64 -d)" = "admin" ] &&
+        [ "$(kubectl -n lab03 get secret mongodb-secret -o jsonpath='{.data.mongo-root-password}' | base64 -d)" = "pass123" ]
+      hints:
+        - |
+            כמו בסרטון: kind: Secret, type: Opaque, ו-data עם ערכים שקידדת בטרמינל עם echo -n ו-base64
+            שלד:
+            apiVersion: v1
+            kind: Secret
+            metadata:
+              name: ___
+            type: ___
+            data:
+              mongo-root-username: ___
+              mongo-root-password: ___
+      video: {"id": "EQNO_kM96Mo", "t": 447}
+      solution: |
+        echo -n admin | base64      # YWRtaW4=
+        echo -n pass123 | base64    # cGFzczEyMw==
+        notepad mongo-secret.yaml
+
+        apiVersion: v1
+        kind: Secret
+        metadata:
+          name: mongodb-secret
+        type: Opaque
+        data:
+          mongo-root-username: YWRtaW4=
+          mongo-root-password: cGFzczEyMw==
+
+        kubectl -n lab03 apply -f mongo-secret.yaml
+        kubectl -n lab03 get secret
+    - id: 5
+      phase: "Declarative"
+      type: "action_check"
+      question: "כתוב קובץ mongo-configmap.yaml עם ConfigMap בשם mongodb-configmap שמחזיק את שם ה-Service של המסד, והחל אותו."
+      specs:
+        - "Name: mongodb-configmap"
+        - "database_url: mongodb-service"
+      validation_script: |
+        [ "$(kubectl -n lab03 get cm mongodb-configmap -o jsonpath='{.data.database_url}')" = "mongodb-service" ]
+      hints:
+        - |
+            כמו ה-Secret, אבל kind: ConfigMap והערכים כתובים כרגיל (בלי base64)
+            שלד:
+            apiVersion: v1
+            kind: ConfigMap
+            metadata:
+              name: ___
+            data:
+              database_url: ___
+      video: {"id": "EQNO_kM96Mo", "t": 1237}
+      solution: |
+        notepad mongo-configmap.yaml
+
+        apiVersion: v1
+        kind: ConfigMap
+        metadata:
+          name: mongodb-configmap
+        data:
+          database_url: mongodb-service
+
+        kubectl -n lab03 apply -f mongo-configmap.yaml
+    - id: 6
+      phase: "Declarative"
+      type: "action_check"
+      question: "כתוב mongo.yaml עם Deployment בשם mongodb (mongo:6.0, פורט 27017) שמקבל את המשתמש והסיסמה מה-Secret, ו-Service בשם mongodb-service."
+      specs:
+        - "Deployment: mongodb, image mongo:6.0"
+        - "Env: MONGO_INITDB_ROOT_USERNAME, MONGO_INITDB_ROOT_PASSWORD (secretKeyRef)"
+        - "Service: mongodb-service, port 27017"
+      validation_script: |
+        kubectl -n lab03 rollout status deploy/mongodb --timeout=180s &&
+        kubectl -n lab03 get deploy mongodb -o jsonpath='{.spec.template.spec.containers[0].env[*].valueFrom.secretKeyRef.name}' | grep -q mongodb-secret &&
+        [ -n "$(kubectl -n lab03 get endpoints mongodb-service -o jsonpath='{.subsets[0].addresses[0].ip}')" ]
+      hints:
+        - |
+            env של הקונטיינר יכול לקחת ערך מ-Secret במקום ערך קבוע
+            שלד:
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: ___
+              namespace: ___
+              labels:
+                app: ___
+            spec:
+              replicas: ___
+              selector:
+                matchLabels:
+                  app: ___
+              template:
+                metadata:
+                  labels:
+                    app: ___
+                spec:
+                  containers:
+                  - name: ___
+                    image: ___
+                    ports:
+                    - containerPort: ___
+                    env:
+                    - name: ___
+                      valueFrom:
+                        secretKeyRef:
+                          name: ___
+                          key: ___
+                    - name: ___
+                      valueFrom:
+                        secretKeyRef:
+                          name: ___
+                          key: ___
+            ---
+            apiVersion: v1
+            kind: Service
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              selector:
+                app: ___
+              ports:
+              - protocol: ___
+                port: ___
+                targetPort: ___
+      video: {"id": "EQNO_kM96Mo", "t": 597}
+      solution: |
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: mongodb, namespace: lab03, labels: {app: mongodb}}
+        spec:
+          replicas: 1
+          selector: {matchLabels: {app: mongodb}}
+          template:
+            metadata: {labels: {app: mongodb}}
+            spec:
+              containers:
+              - name: mongodb
+                image: mongo:6.0
+                ports: [{containerPort: 27017}]
+                env:
+                - name: MONGO_INITDB_ROOT_USERNAME
+                  valueFrom: {secretKeyRef: {name: mongodb-secret, key: mongo-root-username}}
+                - name: MONGO_INITDB_ROOT_PASSWORD
+                  valueFrom: {secretKeyRef: {name: mongodb-secret, key: mongo-root-password}}
+        ---
+        apiVersion: v1
+        kind: Service
+        metadata: {name: mongodb-service, namespace: lab03}
+        spec:
+          selector: {app: mongodb}
+          ports: [{protocol: TCP, port: 27017, targetPort: 27017}]
+    - id: 7
+      phase: "Declarative"
+      type: "action_check"
+      question: "כתוב mongo-express.yaml עם Deployment בשם mongo-express (mongo-express:1.0.2, פורט 8081). המשתמש והסיסמה מגיעים מה-Secret, וכתובת השרת מה-ConfigMap."
+      specs:
+        - "Deployment: mongo-express, image mongo-express:1.0.2"
+        - "ME_CONFIG_MONGODB_ADMINUSERNAME / ADMINPASSWORD: secretKeyRef"
+        - "ME_CONFIG_MONGODB_SERVER: configMapKeyRef database_url"
+      validation_script: |
+        kubectl -n lab03 rollout status deploy/mongo-express --timeout=180s &&
+        kubectl -n lab03 get deploy mongo-express -o jsonpath='{.spec.template.spec.containers[0].env[*].valueFrom.configMapKeyRef.name}' | grep -q mongodb-configmap
+      hints:
+        - |
+            כמו במשימה הקודמת, אבל גם עם ערך מ-ConfigMap
+            שלד:
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: ___
+              namespace: ___
+              labels:
+                app: ___
+            spec:
+              replicas: ___
+              selector:
+                matchLabels:
+                  app: ___
+              template:
+                metadata:
+                  labels:
+                    app: ___
+                spec:
+                  containers:
+                  - name: ___
+                    image: ___
+                    ports:
+                    - containerPort: ___
+                    env:
+                    - name: ___
+                      valueFrom:
+                        secretKeyRef:
+                          name: ___
+                          key: ___
+                    - name: ___
+                      valueFrom:
+                        secretKeyRef:
+                          name: ___
+                          key: ___
+                    - name: ___
+                      valueFrom:
+                        configMapKeyRef:
+                          name: ___
+                          key: ___
+      video: {"id": "EQNO_kM96Mo", "t": 1084}
+      solution: |
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: mongo-express, namespace: lab03, labels: {app: mongo-express}}
+        spec:
+          replicas: 1
+          selector: {matchLabels: {app: mongo-express}}
+          template:
+            metadata: {labels: {app: mongo-express}}
+            spec:
+              containers:
+              - name: mongo-express
+                image: mongo-express:1.0.2
+                ports: [{containerPort: 8081}]
+                env:
+                - name: ME_CONFIG_MONGODB_ADMINUSERNAME
+                  valueFrom: {secretKeyRef: {name: mongodb-secret, key: mongo-root-username}}
+                - name: ME_CONFIG_MONGODB_ADMINPASSWORD
+                  valueFrom: {secretKeyRef: {name: mongodb-secret, key: mongo-root-password}}
+                - name: ME_CONFIG_MONGODB_SERVER
+                  valueFrom: {configMapKeyRef: {name: mongodb-configmap, key: database_url}}
+    - id: 8
+      phase: "Declarative"
+      type: "action_check"
+      question: "הוסף Service חיצוני בשם mongo-express-service מסוג LoadBalancer על פורט 8081, עם nodePort 30000."
+      specs: ["Name: mongo-express-service", "type: LoadBalancer", "port: 8081, nodePort: 30000"]
+      validation_script: |
+        [ "$(kubectl -n lab03 get svc mongo-express-service -o jsonpath='{.spec.type}')" = "LoadBalancer" ] &&
+        [ "$(kubectl -n lab03 get svc mongo-express-service -o jsonpath='{.spec.ports[0].nodePort}')" = "30000" ] &&
+        code=$(kubectl -n lab03 run chk-$RANDOM --rm -i --restart=Never --image=curlimages/curl:8.10.1 -- curl -s -o /dev/null -w '%{http_code}' http://mongo-express-service:8081) &&
+        echo "$code" | grep -qE '200|401'
+      hints:
+        - |
+            שני דברים הופכים Service לחיצוני: type ופורט שלישי בשם nodePort
+            שלד:
+            apiVersion: v1
+            kind: Service
+            metadata:
+              name: ___
+            spec:
+              selector:
+                app: ___
+              type: ___
+              ports:
+              - protocol: ___
+                port: ___
+                targetPort: ___
+                nodePort: ___
+      video: {"id": "EQNO_kM96Mo", "t": 1494}
+      solution: |
+        # בסוף mongo-express.yaml, אחרי ---
+        apiVersion: v1
+        kind: Service
+        metadata:
+          name: mongo-express-service
+        spec:
+          selector:
+            app: mongo-express
+          type: LoadBalancer
+          ports:
+            - protocol: TCP
+              port: 8081
+              targetPort: 8081
+              nodePort: 30000
+
+        kubectl -n lab03 apply -f mongo-express.yaml
+        # משתמש ברירת מחדל של mongo-express 1.0.x: admin / pass
+    - id: 9
+      phase: "Declarative"
+      type: "multiple_choice"
+      question: "פתח את הממשק עם minikube service. מה הפקודה הזו עושה בפועל?"
+      options: ["יוצרת Ingress", "נותנת ל-Service החיצוני כתובת URL (IP ופורט) שאפשר לפתוח בדפדפן", "משנה את ה-Service ל-ClusterIP", "מוחקת את ה-Service ויוצרת אותו מחדש"]
+      correct_answer: "נותנת ל-Service החיצוני כתובת URL (IP ופורט) שאפשר לפתוח בדפדפן"
+      hints: ["ב-Minikube ה-EXTERNAL-IP נשאר pending. איך Nana פותחת את הדף בכל זאת?"]
+      learn: "ב-Windows עם הדרייבר docker, ה-Node לא נגיש ישירות, ולכן minikube service פותח טאנל ומשאיר את החלון רץ."
+      video: {"id": "EQNO_kM96Mo", "t": 1671}
+      solution: |
+        minikube service mongo-express-service -n lab03
+    - id: 10
+      phase: "Troubleshooting"
+      type: "action_check"
+      pre_task_commands:
+        - "kubectl -n lab03 patch cm mongodb-configmap -p '{\"data\":{\"database_url\":\"mongodb-svc\"}}'"
+        - "kubectl -n lab03 rollout restart deploy/mongo-express"
+      question: "מישהו שינה משהו, ו-Mongo Express לא מצליח להתחבר למסד. מצא את הבעיה ותקן."
+      validation_script: |
+        [ "$(kubectl -n lab03 get cm mongodb-configmap -o jsonpath='{.data.database_url}')" = "mongodb-service" ] &&
+        kubectl -n lab03 rollout status deploy/mongo-express --timeout=120s &&
+        ! kubectl -n lab03 logs deploy/mongo-express --tail=30 | grep -qi "ENOTFOUND"
+      hints: ["הלוגים של ה-Pod של mongo-express יגידו למי הוא מנסה להתחבר"]
+      learn: "Pod קורא משתני סביבה רק כשהוא עולה. אחרי תיקון ConfigMap מוחקים את ה-Pod, וה-Deployment יוצר Pod חדש שקורא את הערך המתוקן."
+      video: {"id": "azuwXALfyRg", "t": 436}
+      solution: |
+        kubectl -n lab03 get pods
+        kubectl -n lab03 logs <mongo-express-pod>        # getaddrinfo ENOTFOUND mongodb-svc
+        kubectl -n lab03 edit configmap mongodb-configmap  # database_url: mongodb-service
+        kubectl -n lab03 delete pod <mongo-express-pod>   # ה-Deployment יוצר Pod חדש
+    - id: 11
+      phase: "Troubleshooting"
+      type: "multiple_choice"
+      question: "למה היה צריך למחוק את ה-Pod של mongo-express אחרי תיקון ה-ConfigMap?"
+      options: ["כי ConfigMap תמיד דורש הפעלה מחדש של כל הקלאסטר", "כי משתני סביבה נקראים רק כשהקונטיינר עולה", "כי ה-Service נמחק", "לא היה צריך"]
+      correct_answer: "כי משתני סביבה נקראים רק כשהקונטיינר עולה"
+      hints:
+        - "מתי בדיוק קונטיינר קורא את משתני הסביבה שלו?"
+      solution: |
+        # env נטען פעם אחת בעליית הקונטיינר. Volume מתעדכן אוטומטית (חוץ מ-subPath).
+    - id: 12
+      phase: "Inspection"
+      type: "multiple_choice"
+      optional: true
+      question: "החלת את mongo.yaml לפני שיצרת את ה-Secret בשם mongodb-secret שהוא מפנה אליו. מה יקרה?"
+      options:
+        - "apply ייכשל וה-Deployment לא ייווצר"
+        - "Mongo יעלה עם סיסמה ריקה"
+        - "ה-Pod ייווצר, אבל הקונטיינר לא יעלה עד שה-Secret יהיה קיים"
+        - "Kubernetes ייצור Secret ריק"
+      correct_answer: "ה-Pod ייווצר, אבל הקונטיינר לא יעלה עד שה-Secret יהיה קיים"
+      hints:
+        - "מתי הערך מה-Secret באמת נדרש?"
+      video: {id: "EQNO_kM96Mo", t: 447}
+      solution: |
+        # ה-Pod יישאר ב-CreateContainerConfigError. אחרי שיוצרים את ה-Secret הקונטיינר עולה. לכן יוצרים Secret לפני Deployment.
+    - id: 13
+      phase: "Inspection"
+      type: "multiple_choice"
+      optional: true
+      question: "כתבת ב-Secret, תחת data, את הסיסמה mypass123! כטקסט רגיל, בלי base64. מה יקרה ב-apply?"
+      options:
+        - "שגיאה, כי הערך הוא לא base64 תקין"
+        - "Kubernetes יקודד אותה בשבילך"
+        - "ה-Secret ייווצר והסיסמה תעבוד"
+        - "ה-Secret ייווצר ריק"
+      correct_answer: "שגיאה, כי הערך הוא לא base64 תקין"
+      hints:
+        - "באיזה פורמט חייבים להיות הערכים תחת data?"
+      video: {id: "EQNO_kM96Mo", t: 447}
+      solution: |
+        # תחת data כל ערך חייב להיות ב-base64. הסימן ! לא קיים ב-base64, ולכן ה-API מחזיר שגיאה.
+    - id: 14
+      phase: "Inspection"
+      type: "multiple_choice"
+      optional: true
+      question: "קידדת סיסמה עם echo password | base64, בלי -n, ושמת אותה ב-Secret. מה תהיה הסיסמה שהאפליקציה תקבל?"
+      options:
+        - "password"
+        - "הטקסט המקודד ב-base64"
+        - "ה-Secret לא ייווצר"
+        - "password עם ירידת שורה בסוף, ולכן ההתחברות עלולה להיכשל"
+      correct_answer: "password עם ירידת שורה בסוף, ולכן ההתחברות עלולה להיכשל"
+      hints:
+        - "מה echo מוסיף בסוף כל הדפסה?"
+      video: {id: "EQNO_kM96Mo", t: 447}
+      solution: |
+        # echo מוסיף ירידת שורה, והיא נכנסת לקידוד. הדגל -n מבטל אותה.
+    - id: 15
+      phase: "Inspection"
+      type: "multiple_choice"
+      optional: true
+      question: "ל-mongo-express-service מוגדרים port: 8081 ו-nodePort: 30000. גולש מחוץ לקלאסטר פונה לכתובת ה-IP של ה-Node. באיזה פורט?"
+      options:
+        - "8081"
+        - "30000"
+        - "27017"
+        - "80"
+      correct_answer: "30000"
+      hints:
+        - "איזה מהפורטים נפתח על ה-Node עצמו?"
+      video: {id: "EQNO_kM96Mo", t: 1494}
+      solution: |
+        # nodePort = הפורט שנפתח על ה-Node. port (8081) הוא הפורט של ה-Service בתוך הקלאסטר.
+  cleanup_commands:
+    - "kubectl delete namespace lab03"

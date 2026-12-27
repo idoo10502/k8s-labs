@@ -1,0 +1,4 @@
+* text=auto eol=lf
+# Windows scripts are stored with CRLF as is, so a ZIP download works too
+*.bat -text
+*.ps1 -text

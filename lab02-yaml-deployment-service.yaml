@@ -1,0 +1,359 @@
+# מבוסס על סרטון 7: Kubernetes YAML File Explained - Deployment and Service
+lab:
+  title: "Lab 02: קובצי YAML - Deployment, Service, Labels ו-Selectors"
+  difficulty: "Beginner"
+  estimated_time_minutes: 35
+  source_videos: [7]
+  initial_environment:
+    description: "ב-lab02 רצים שני זוגות של Deployment ו-Service: blog (תקין) ו-shop (ה-Service שלו שבור בשני מקומות)."
+    setup_commands:
+      - "kubectl create namespace lab02"
+      - |
+        cat <<'EOF' | kubectl apply -n lab02 -f -
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: blog}
+        spec:
+          replicas: 2
+          selector: {matchLabels: {app: blog}}
+          template:
+            metadata: {labels: {app: blog}}
+            spec: {containers: [{name: nginx, image: nginx:1.25, ports: [{containerPort: 80}]}]}
+        ---
+        apiVersion: v1
+        kind: Service
+        metadata: {name: blog-svc}
+        spec: {selector: {app: blog}, ports: [{port: 8080, targetPort: 80}]}
+        ---
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: shop}
+        spec:
+          replicas: 2
+          selector: {matchLabels: {app: shop}}
+          template:
+            metadata: {labels: {app: shop}}
+            spec: {containers: [{name: nginx, image: nginx:1.25, ports: [{containerPort: 80}]}]}
+        ---
+        apiVersion: v1
+        kind: Service
+        metadata: {name: shop-svc}
+        spec: {selector: {app: shopp}, ports: [{port: 80, targetPort: 8080}]}
+        EOF
+  tasks:
+    - id: 1
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "כל קובץ קונפיגורציה ב-Kubernetes בנוי משלושה חלקים. איזה מהם נוצר ומתעדכן אוטומטית על ידי Kubernetes?"
+      options: ["metadata", "spec", "status", "kind"]
+      correct_answer: "status"
+      hints:
+        - "שלושת החלקים: metadata, spec ועוד אחד שאתה לא כותב בעצמך"
+      video: {"id": "qmDzcu5uY1I", "t": 671}
+      solution: |
+        kubectl -n lab02 get deployment blog -o yaml   # החלק status מגיע מ-etcd
+    - id: 2
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "לפי blog-svc, על איזה פורט מאזין הקונטיינר שמקבל את התעבורה?"
+      options: ["8080", "80", "30000", "443"]
+      correct_answer: "80"
+      hints:
+        - "ב-Service יש שני פורטים: של ה-Service עצמו ושל הקונטיינר"
+      video: {"id": "qmDzcu5uY1I", "t": 585}
+      solution: |
+        kubectl -n lab02 describe svc blog-svc
+    - id: 3
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "כמה Endpoints יש ל-shop-svc?"
+      options: ["0", "1", "2", "4"]
+      correct_answer: "0"
+      hints: ["describe של ה-Service מציג שורה בשם Endpoints"]
+      learn: "Endpoints = רשימת כתובות ה-IP של ה-Pods שמתאימים ל-selector של ה-Service. אם הרשימה ריקה, ה-Service לא שולח לאף אחד."
+      video: {"id": "qmDzcu5uY1I", "t": 585}
+      solution: |
+        kubectl -n lab02 describe service shop-svc     # Endpoints: <none>
+    - id: 4
+      phase: "Imperative"
+      type: "action_check"
+      question: "כתוב קובץ בשם nginx-deployment.yaml עם Deployment בשם nginx-deployment (nginx:1.16, 2 רפליקות, containerPort 80, label app: nginx-deployment), והחל אותו עם apply."
+      specs: ["Name: nginx-deployment", "Image: nginx:1.16", "Replicas: 2", "Label: app: nginx-deployment"]
+      validation_script: |
+        [ "$(kubectl -n lab02 get deploy nginx-deployment -o jsonpath='{.status.readyReplicas}')" = "2" ] &&
+        [ "$(kubectl -n lab02 get deploy nginx-deployment -o jsonpath='{.spec.template.spec.containers[0].image}')" = "nginx:1.16" ]
+      hints:
+        - |
+            אותו מבנה כמו בסרטון: ה-labels של ה-template חייבים להתאים ל-selector.matchLabels
+            שלד:
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: ___
+              labels:
+                app: ___
+            spec:
+              replicas: ___
+              selector:
+                matchLabels:
+                  app: ___
+              template:
+                metadata:
+                  labels:
+                    app: ___
+                spec:
+                  containers:
+                  - name: ___
+                    image: ___
+                    ports:
+                    - containerPort: ___
+      video: {"id": "qmDzcu5uY1I", "t": 305}
+      solution: |
+        notepad nginx-deployment.yaml
+
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata:
+          name: nginx-deployment
+          labels:
+            app: nginx-deployment
+        spec:
+          replicas: 2
+          selector:
+            matchLabels:
+              app: nginx-deployment
+          template:
+            metadata:
+              labels:
+                app: nginx-deployment
+            spec:
+              containers:
+                - name: nginx
+                  image: nginx:1.16
+                  ports:
+                    - containerPort: 80
+
+        kubectl -n lab02 apply -f nginx-deployment.yaml
+    - id: 5
+      phase: "Imperative"
+      type: "action_check"
+      question: "כתוב קובץ nginx-service.yaml עם Service בשם nginx-service שמאזין על פורט 8080 ומעביר לפורט 80 של ה-Pods של nginx-deployment, והחל אותו."
+      specs:
+        - "Name: nginx-service"
+        - "port: 8080"
+        - "targetPort: 80"
+      validation_script: |
+        [ "$(kubectl -n lab02 get endpoints nginx-service -o jsonpath='{.subsets[0].addresses[*].ip}' | wc -w)" -eq 2 ] &&
+        [ "$(kubectl -n lab02 get svc nginx-service -o jsonpath='{.spec.ports[0].targetPort}')" = "80" ]
+      hints:
+        - |
+            ה-selector של ה-Service צריך להיות זהה ל-label של ה-Pods. port הוא הפורט של ה-Service, ו-targetPort הוא הפורט של הקונטיינר
+            שלד:
+            apiVersion: v1
+            kind: Service
+            metadata:
+              name: ___
+            spec:
+              selector:
+                app: ___
+              ports:
+              - protocol: ___
+                port: ___
+                targetPort: ___
+      video: {"id": "qmDzcu5uY1I", "t": 459}
+      solution: |
+        notepad nginx-service.yaml
+
+        apiVersion: v1
+        kind: Service
+        metadata:
+          name: nginx-service
+        spec:
+          selector:
+            app: nginx-deployment
+          ports:
+            - protocol: TCP
+              port: 8080
+              targetPort: 80
+
+        kubectl -n lab02 apply -f nginx-service.yaml
+        kubectl -n lab02 describe service nginx-service   # Endpoints: 2 כתובות
+    - id: 6
+      phase: "Declarative"
+      type: "multiple_choice"
+      question: "איזה שדה ב-Service קובע לאילו Pods הוא שולח תעבורה?"
+      options: ["metadata.name", "spec.selector", "spec.ports.name", "metadata.namespace"]
+      correct_answer: "spec.selector"
+      hints:
+        - "ה-Service מוצא Pods לפי Labels"
+      video: {"id": "qmDzcu5uY1I", "t": 361}
+      solution: |
+        kubectl -n lab02 describe service nginx-service   # השורה Selector
+    - id: 7
+      phase: "Declarative"
+      type: "action_check"
+      question: "הוסף בקובץ nginx-deployment.yaml את ה-Label env=dev ל-template של ה-Pod, והחל. ודא שה-Service עדיין עובד."
+      specs:
+        - "Pod label: env=dev"
+      validation_script: |
+        [ "$(kubectl -n lab02 get pods -l app=nginx-deployment,env=dev --field-selector=status.phase=Running -o name | wc -l)" -eq 2 ] &&
+        [ "$(kubectl -n lab02 get endpoints nginx-service -o jsonpath='{.subsets[0].addresses[*].ip}' | wc -w)" -eq 2 ]
+      hints:
+        - "ל-Deployment יש labels משלו, ול-template של ה-Pod יש labels נפרדים"
+      video: {"id": "qmDzcu5uY1I", "t": 361}
+      solution: |
+        # בקובץ nginx-deployment.yaml, תחת spec.template.metadata.labels:
+        #   app: nginx-deployment
+        #   env: dev
+        kubectl -n lab02 apply -f nginx-deployment.yaml
+        kubectl -n lab02 describe service nginx-service   # עדיין 2 Endpoints
+    - id: 8
+      phase: "Declarative"
+      type: "action_check"
+      question: "כתוב קובץ אחד שמכיל גם Deployment בשם redis (redis:7) וגם Service בשם redis-svc על פורט 6379, מופרדים ב- --- והחל אותו."
+      specs:
+        - "Deployment: redis, image redis:7"
+        - "Service: redis-svc, port 6379"
+      validation_script: |
+        kubectl -n lab02 rollout status deploy/redis --timeout=90s &&
+        [ -n "$(kubectl -n lab02 get endpoints redis-svc -o jsonpath='{.subsets[0].addresses[0].ip}')" ]
+      hints:
+        - |
+            קובץ YAML אחד יכול להכיל כמה משאבים
+            שלד:
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              selector:
+                matchLabels:
+                  app: ___
+              template:
+                metadata:
+                  labels:
+                    app: ___
+                spec:
+                  containers:
+                  - name: ___
+                    image: ___
+                    ports:
+                    - containerPort: ___
+            ---
+            apiVersion: v1
+            kind: Service
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              selector:
+                app: ___
+              ports:
+              - port: ___
+                targetPort: ___
+      optional: true
+      learn: "שלוש מקפים --- בשורה נפרדת מפרידים בין כמה מסמכים (משאבים) באותו קובץ YAML. Nana מראה את זה בסרטון של המעבדה הבאה (MongoDB)."
+      video: {"id": "EQNO_kM96Mo", "t": 770}
+      solution: |
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: redis, namespace: lab02}
+        spec:
+          selector: {matchLabels: {app: redis}}
+          template:
+            metadata: {labels: {app: redis}}
+            spec: {containers: [{name: redis, image: "redis:7", ports: [{containerPort: 6379}]}]}
+        ---
+        apiVersion: v1
+        kind: Service
+        metadata: {name: redis-svc, namespace: lab02}
+        spec: {selector: {app: redis}, ports: [{port: 6379, targetPort: 6379}]}
+    - id: 9
+      phase: "Troubleshooting"
+      type: "action_check"
+      question: "ל-shop-svc אין Endpoints. תקן את ה-Service (לא את ה-Deployment) כך שיצביע על ה-Pods של shop."
+      validation_script: |
+        [ "$(kubectl -n lab02 get endpoints shop-svc -o jsonpath='{.subsets[0].addresses[*].ip}' | wc -w)" -eq 2 ]
+      hints:
+        - "Endpoints ריקים = ה-selector לא תואם לאף Pod. השווה אותיות"
+      video: {id: "qmDzcu5uY1I", t: 347}
+      solution: |
+        kubectl -n lab02 edit svc shop-svc     # בעורך: app: shopp -> app: shop, שמור וסגור
+    - id: 10
+      phase: "Troubleshooting"
+      type: "action_check"
+      question: "עכשיו יש Endpoints, אבל בקשה ל-http://shop-svc עדיין נכשלת. מצא ותקן."
+      validation_script: |
+        kubectl -n lab02 run chk-$RANDOM --rm -i --restart=Never --image=busybox:1.36 -- wget -qO- -T 5 http://shop-svc | grep -qi nginx
+      hints:
+        - "ה-Service מוצא את ה-Pods, אבל שולח אותם לפורט הלא נכון"
+      video: {id: "qmDzcu5uY1I", t: 487}
+      solution: |
+        kubectl -n lab02 edit svc shop-svc     # targetPort: 8080 -> 80
+    - id: 11
+      phase: "Inspection"
+      type: "multiple_choice"
+      optional: true
+      question: "כתבת Deployment שבו ב-selector.matchLabels רשום app: shop, אבל ב-template.metadata.labels רשום app: store. מה יקרה כשתריץ kubectl apply?"
+      options:
+        - "ה-Pods יעלו כרגיל"
+        - "ה-Deployment ייווצר, אבל עם 0 Pods"
+        - "Kubernetes יתקן את ה-label לבד"
+        - "שגיאה, וה-Deployment לא ייווצר"
+      correct_answer: "שגיאה, וה-Deployment לא ייווצר"
+      hints:
+        - "ה-Deployment מזהה את ה-Pods שלו לפי ה-label הזה"
+      video: {id: "qmDzcu5uY1I", t: 347}
+      solution: |
+        # השגיאה: selector does not match template labels. שני הערכים חייבים להיות זהים.
+    - id: 12
+      phase: "Inspection"
+      type: "multiple_choice"
+      optional: true
+      question: "ל-Service בשם api-svc מוגדר port: 80 ו-targetPort: 8080, והקונטיינר מאזין על 8080. מתוך Pod אחר שלחת בקשה ל-http://api-svc:8080. מה יקרה?"
+      options:
+        - "תתקבל תשובה, כי הקונטיינר מאזין על 8080"
+        - "הבקשה תיכשל, כי ה-Service עצמו מאזין רק על 80"
+        - "ה-Service יעביר אוטומטית לפורט 80"
+        - "תתקבל תשובה רק מה-Pod הראשון"
+      correct_answer: "הבקשה תיכשל, כי ה-Service עצמו מאזין רק על 80"
+      hints:
+        - "איזה פורט הוא הכניסה ל-Service, ואיזה הוא היעד בתוך ה-Pod?"
+      video: {id: "qmDzcu5uY1I", t: 487}
+      solution: |
+        # port = הכניסה ל-Service. targetPort = הפורט של הקונטיינר. הכתובת הנכונה היא http://api-svc:80
+    - id: 13
+      phase: "Inspection"
+      type: "multiple_choice"
+      optional: true
+      question: "שני Deployments שונים משתמשים באותו label על ה-Pods, app: web. לאחד 2 רפליקות ולשני 3. יצרת Service עם selector app: web. כמה Endpoints יהיו לו?"
+      options:
+        - "5"
+        - "2"
+        - "3"
+        - "0, כי יש התנגשות"
+      correct_answer: "5"
+      hints:
+        - "ה-Service לא יודע מה זה Deployment. על מה הוא מסתכל?"
+      video: {id: "qmDzcu5uY1I", t: 361}
+      solution: |
+        # Service בוחר Pods לפי label בלבד, ולא אכפת לו מי יצר אותם. לכן 2 + 3 = 5.
+    - id: 14
+      phase: "Inspection"
+      type: "multiple_choice"
+      optional: true
+      question: "Deployment רץ עם 2 רפליקות. שינית בקובץ ל-replicas: 4 והרצת apply. מה יקרה לשני ה-Pods שכבר רצים?"
+      options:
+        - "יימחקו, ו-4 חדשים ייווצרו"
+        - "יופעלו מחדש"
+        - "ימשיכו לרוץ, ויתווספו 2 חדשים"
+        - "יעברו ל-Pending עד שכולם יהיו מוכנים"
+      correct_answer: "ימשיכו לרוץ, ויתווספו 2 חדשים"
+      hints:
+        - "מה ההפרש בין המצב הרצוי למצב הקיים?"
+      video: {id: "qmDzcu5uY1I", t: 671}
+      solution: |
+        # Kubernetes משווה spec (4) מול status (2) ומשלים רק את החסר. ה-template לא השתנה, אז אין סיבה להחליף Pods.
+  cleanup_commands:
+    - "kubectl delete namespace lab02"

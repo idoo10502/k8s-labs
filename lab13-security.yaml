@@ -1,0 +1,321 @@
+# מבוסס על סרטון 23: Kubernetes Security Best Practices you need to know
+# הערה: NetworkPolicy נאכף רק עם CNI שתומך בו. הפעל: minikube start --cni=calico
+lab:
+  title: "Lab 13: אבטחה - RBAC, SecurityContext ו-NetworkPolicy"
+  difficulty: "Advanced"
+  estimated_time_minutes: 55
+  source_videos: [23]
+  initial_environment:
+    description: "קלאסטר Minikube עם Calico. ב-lab13 רצים Pods בשם frontend, backend ו-intruder, ו-Service בשם backend על פורט 80."
+    setup_commands:
+      - "kubectl get pods -n kube-system -l k8s-app=calico-node"
+      - "kubectl create namespace lab13"
+      - "kubectl -n lab13 run backend --image=nginx:1.25 --labels=app=backend --port=80"
+      - "kubectl -n lab13 expose pod backend --port=80"
+      - "kubectl -n lab13 run frontend --image=busybox:1.36 --labels=app=frontend -- sleep 36000"
+      - "kubectl -n lab13 run intruder --image=busybox:1.36 --labels=app=intruder -- sleep 36000"
+  tasks:
+    - id: 1
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "מה ההבדל בין Role ל-ClusterRole?"
+      options: ["אין הבדל", "Role תקף בתוך namespace אחד, ו-ClusterRole תקף לכל הקלאסטר", "ClusterRole רק לאדמינים", "Role רק ל-ServiceAccounts"]
+      correct_answer: "Role תקף בתוך namespace אחד, ו-ClusterRole תקף לכל הקלאסטר"
+      hints:
+        - "ההבדל הוא בהיקף: namespace או כל הקלאסטר"
+      video: {"id": "oBf5lrmquYI", "t": 835}
+      solution: |
+        # Role + RoleBinding = namespace. ClusterRole + ClusterRoleBinding = cluster.
+    - id: 2
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "מי בפועל אוכף NetworkPolicy?"
+      options: ["kube-apiserver", "kube-proxy", "תוסף הרשת (CNI) כמו Calico או Weave", "etcd"]
+      correct_answer: "תוסף הרשת (CNI) כמו Calico או Weave"
+      hints:
+        - "Kubernetes רק שומר את ה-NetworkPolicy. מי אוכף?"
+      video: {"id": "oBf5lrmquYI", "t": 1035}
+      solution: |
+        # CNI plugin
+    - id: 3
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "כרגע, בלי שום NetworkPolicy, האם intruder יכול לגשת ל-backend?"
+      options: ["לא, Kubernetes חוסם כברירת מחדל", "כן, כברירת מחדל כל Pod יכול לדבר עם כל Pod", "רק אם הם באותו Node", "רק דרך Ingress"]
+      correct_answer: "כן, כברירת מחדל כל Pod יכול לדבר עם כל Pod"
+      hints:
+        - "מה ברירת המחדל ב-Kubernetes?"
+      learn: "wget -qO- -T 3 URL מוריד דף ומדפיס אותו (עם timeout של 3 שניות). כך בודקים מתוך Pod אם שירות אחר נגיש."
+      video: {"id": "oBf5lrmquYI", "t": 963}
+      solution: |
+        kubectl -n lab13 exec intruder -- wget -qO- -T 3 backend
+    - id: 4
+      phase: "Imperative"
+      type: "action_check"
+      question: "צור ServiceAccount בשם viewer, Role בשם pod-reader שמאפשר רק get, list ו-watch על pods, ו-RoleBinding בשם viewer-binding שמחבר ביניהם."
+      specs:
+        - "ServiceAccount: viewer"
+        - "Role: pod-reader (get, list, watch / pods)"
+        - "RoleBinding: viewer-binding"
+      validation_script: |
+        [ "$(kubectl auth can-i list pods -n lab13 --as=system:serviceaccount:lab13:viewer)" = "yes" ] &&
+        [ "$(kubectl auth can-i delete pods -n lab13 --as=system:serviceaccount:lab13:viewer)" = "no" ] &&
+        [ "$(kubectl auth can-i list secrets -n lab13 --as=system:serviceaccount:lab13:viewer)" = "no" ]
+      hints:
+        - "שלוש פקודות create: serviceaccount, role, rolebinding"
+      learn: "הסרטון מסביר את הרעיון בלי פקודות. Role = אילו פעולות (verbs) על אילו משאבים. RoleBinding = למי (user/group/ServiceAccount) נותנים את ה-Role. שניהם תקפים ב-namespace אחד. הפקודות: kubectl create serviceaccount NAME, kubectl create role NAME --verb=... --resource=..., kubectl create rolebinding NAME --role=ROLE --serviceaccount=NS:SA."
+      video: {"id": "oBf5lrmquYI", "t": 725}
+      solution: |
+        kubectl -n lab13 create serviceaccount viewer
+        kubectl -n lab13 create role pod-reader --verb=get,list,watch --resource=pods
+        kubectl -n lab13 create rolebinding viewer-binding --role=pod-reader --serviceaccount=lab13:viewer
+    - id: 5
+      phase: "Imperative"
+      type: "multiple_choice"
+      question: "הרץ kubectl auth can-i get pods -n default --as=system:serviceaccount:lab13:viewer. מה התשובה ולמה?"
+      options: ["yes, כי Role חל על כל הקלאסטר", "no, כי Role ו-RoleBinding חלים רק על lab13", "yes, כי default פתוח לכולם", "שגיאה"]
+      correct_answer: "no, כי Role ו-RoleBinding חלים רק על lab13"
+      hints:
+        - "kubectl auth can-i בודק הרשאה בשם מישהו אחר"
+      learn: "kubectl auth can-i VERB RESOURCE --as=system:serviceaccount:NS:NAME מחזיר yes/no. כלי מצוין לבדוק RBAC."
+      video: {"id": "oBf5lrmquYI", "t": 881}
+      solution: |
+        kubectl auth can-i get pods -n default --as=system:serviceaccount:lab13:viewer
+    - id: 6
+      phase: "Declarative"
+      type: "action_check"
+      question: "צור Pod בשם secure-pod (busybox:1.36, sleep 36000) שרץ כמשתמש 1000, אסור לו לרוץ כ-root, אסור לו להסלים הרשאות, ומערכת הקבצים שלו לקריאה בלבד."
+      specs:
+        - "runAsUser: 1000, runAsNonRoot: true"
+        - "allowPrivilegeEscalation: false"
+        - "readOnlyRootFilesystem: true"
+      validation_script: |
+        kubectl -n lab13 wait pod/secure-pod --for=condition=Ready --timeout=60s &&
+        [ "$(kubectl -n lab13 exec secure-pod -- id -u)" = "1000" ] &&
+        ! kubectl -n lab13 exec secure-pod -- touch /test 2>/dev/null
+      hints:
+        - |
+            securityContext קיים ברמת ה-Pod וברמת הקונטיינר
+            שלד:
+            apiVersion: v1
+            kind: Pod
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              securityContext:
+                runAsUser: ___
+                runAsNonRoot: ___
+              containers:
+              - name: ___
+                image: ___
+                command:
+                - ___
+                securityContext:
+                  allowPrivilegeEscalation: ___
+                  readOnlyRootFilesystem: ___
+      learn: "הסרטון ממליץ לא להריץ כ-root ולא כ-privileged. בקובץ עושים את זה עם securityContext: runAsUser/runAsNonRoot = לא לרוץ כ-root. allowPrivilegeEscalation: false = אסור לקבל הרשאות נוספות. readOnlyRootFilesystem: true = אי אפשר לכתוב לקבצי הקונטיינר."
+      video: {"id": "oBf5lrmquYI", "t": 584}
+      solution: |
+        apiVersion: v1
+        kind: Pod
+        metadata: {name: secure-pod, namespace: lab13}
+        spec:
+          securityContext: {runAsUser: 1000, runAsNonRoot: true}
+          containers:
+          - name: app
+            image: busybox:1.36
+            command: ["sleep", "36000"]
+            securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true}
+    - id: 7
+      phase: "Declarative"
+      type: "action_check"
+      question: "צור NetworkPolicy בשם default-deny שחוסם כל תעבורה נכנסת לכל ה-Pods ב-lab13."
+      specs:
+        - "Name: default-deny"
+        - "podSelector: {} , policyTypes: [Ingress]"
+      validation_script: |
+        kubectl -n lab13 get networkpolicy default-deny >/dev/null &&
+        ! kubectl -n lab13 exec frontend -- wget -qO- -T 3 backend >/dev/null 2>&1
+      hints:
+        - |
+            Policy שבוחרת את כל ה-Pods ולא מתירה כלום
+            שלד:
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              podSelector: ___
+              policyTypes:
+              - ___
+      learn: "הסרטון מסביר את הרעיון בלי קובץ. NetworkPolicy: podSelector בוחר על אילו Pods היא חלה, ו-{} = כולם. ברגע ש-Pod נבחר ע\"י Policy מסוג Ingress, נכנסת אליו רק תעבורה שמותרת במפורש."
+      video: {"id": "oBf5lrmquYI", "t": 988}
+      solution: |
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata: {name: default-deny, namespace: lab13}
+        spec:
+          podSelector: {}
+          policyTypes: [Ingress]
+    - id: 8
+      phase: "Declarative"
+      type: "action_check"
+      question: "צור NetworkPolicy בשם allow-frontend שמאפשר רק ל-frontend לגשת ל-backend בפורט 80. intruder צריך להישאר חסום."
+      specs:
+        - "Name: allow-frontend"
+        - "podSelector: app=backend"
+        - "from: app=frontend, port 80"
+      validation_script: |
+        kubectl -n lab13 exec frontend -- wget -qO- -T 5 backend | grep -qi nginx &&
+        ! kubectl -n lab13 exec intruder -- wget -qO- -T 3 backend >/dev/null 2>&1
+      hints:
+        - |
+            Policy על backend שמתירה רק Pods עם label של frontend
+            שלד:
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              podSelector:
+                matchLabels:
+                  app: ___
+              policyTypes:
+              - ___
+              ingress:
+              - from:
+                - podSelector:
+                    matchLabels:
+                      app: ___
+                ports:
+                - protocol: ___
+                  port: ___
+      learn: "ingress.from.podSelector = מאילו Pods מותר להיכנס. ports = לאיזה פורט. Policy מתירה בנוסף ל-default-deny, היא לא מחליפה אותו."
+      video: {"id": "oBf5lrmquYI", "t": 996}
+      solution: |
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata: {name: allow-frontend, namespace: lab13}
+        spec:
+          podSelector: {matchLabels: {app: backend}}
+          policyTypes: [Ingress]
+          ingress:
+          - from: [{podSelector: {matchLabels: {app: frontend}}}]
+            ports: [{protocol: TCP, port: 80}]
+    - id: 9
+      phase: "Troubleshooting"
+      type: "action_check"
+      pre_task_commands:
+        - |
+          cat <<'EOF' | kubectl apply -n lab13 -f -
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: rootapp}
+          spec:
+            selector: {matchLabels: {app: rootapp}}
+            template:
+              metadata: {labels: {app: rootapp}}
+              spec:
+                securityContext: {runAsNonRoot: true}
+                containers: [{name: web, image: "nginx:1.25"}]
+          EOF
+      question: "ה-Deployment בשם rootapp לא עולה. אסור להסיר את runAsNonRoot. תקן כך שירוץ."
+      validation_script: |
+        kubectl -n lab13 rollout status deploy/rootapp --timeout=90s &&
+        [ "$(kubectl -n lab13 get deploy rootapp -o jsonpath='{.spec.template.spec.securityContext.runAsNonRoot}')" = "true" ]
+      hints: ["describe של ה-Pod יגיד למה הוא לא עולה. ה-Image של nginx הרגיל רץ כ-root"]
+      learn: "יש גרסה של nginx שבנויה לרוץ בלי root: nginxinc/nginx-unprivileged."
+      video: {"id": "oBf5lrmquYI", "t": 584}
+      solution: |
+        kubectl -n lab13 get pods
+        kubectl -n lab13 describe pod <rootapp-pod>   # container has runAsNonRoot and image will run as root
+        kubectl -n lab13 edit deployment rootapp      # image: nginx:1.25 -> nginxinc/nginx-unprivileged:1.25
+    - id: 10
+      phase: "Troubleshooting"
+      type: "action_check"
+      pre_task_commands:
+        - "kubectl -n lab13 create serviceaccount ci"
+        - "kubectl -n lab13 create role deployer --verb=get,list,update --resource=pods"
+        - "kubectl -n lab13 create rolebinding ci-binding --role=deployer --serviceaccount=lab13:ci"
+      question: "ה-ServiceAccount בשם ci צריך לראות ולעדכן Deployments ב-lab13, ומקבל Forbidden. תקן את ה-Role בשם deployer (בלי לתת הרשאות מעבר לנדרש)."
+      validation_script: |
+        [ "$(kubectl auth can-i list deployments.apps -n lab13 --as=system:serviceaccount:lab13:ci)" = "yes" ] &&
+        [ "$(kubectl auth can-i update deployments.apps -n lab13 --as=system:serviceaccount:lab13:ci)" = "yes" ] &&
+        [ "$(kubectl auth can-i delete deployments.apps -n lab13 --as=system:serviceaccount:lab13:ci)" = "no" ]
+      hints:
+        - "Deployments לא נמצאים ב-core API group"
+      learn: "ב-Role, apiGroups: [\"\"] = core (pods, services). Deployments שייכים ל-API group בשם apps."
+      video: {"id": "oBf5lrmquYI", "t": 725}
+      solution: |
+        kubectl -n lab13 get role deployer -o yaml   # apiGroups: [""] ו-verbs בלי update
+        kubectl -n lab13 edit role deployer
+        # rules:
+        # - apiGroups: ["apps"]
+        #   resources: ["deployments"]
+        #   verbs: ["get", "list", "update"]
+    - id: 11
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ל-ServiceAccount בשם viewer יש Role עם get, list ו-watch על pods. הוא מנסה להריץ kubectl delete pod backend. מה יקרה?"
+      options:
+        - "Forbidden, כי delete לא ברשימה"
+        - "ה-Pod יימחק"
+        - "ה-Pod יימחק ויחזור"
+        - "kubectl יבקש סיסמה"
+      correct_answer: "Forbidden, כי delete לא ברשימה"
+      hints:
+        - "ב-RBAC, מה קורה לפעולה שלא הותרה במפורש?"
+      video: {id: "oBf5lrmquYI", t: 725}
+      solution: |
+        # Role רק מוסיף הרשאות. כל מה שלא כתוב בו חסום.
+    - id: 12
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "יצרת ServiceAccount ו-Role, אבל שכחת ליצור RoleBinding. מה יוכל ה-ServiceAccount לעשות?"
+      options:
+        - "כל מה שכתוב ב-Role"
+        - "רק לקרוא, בלי לשנות"
+        - "הוא לא יקבל אף הרשאה מה-Role"
+        - "הכל, כי אין הגבלה"
+      correct_answer: "הוא לא יקבל אף הרשאה מה-Role"
+      hints:
+        - "מי מחבר בין המשתמש להרשאות?"
+      video: {id: "oBf5lrmquYI", t: 725}
+      solution: |
+        # Role מגדיר מה מותר, ו-RoleBinding קובע למי. בלי החיבור, ה-Role לא משפיע על אף אחד.
+    - id: 13
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "בקלאסטר עם תוסף רשת שלא תומך ב-NetworkPolicy, החלת Policy בשם default-deny. מה יקרה?"
+      options:
+        - "שגיאה ב-apply"
+        - "כל התעבורה תיחסם"
+        - "ה-Pods יופעלו מחדש"
+        - "ה-Policy תיווצר, אבל התעבורה תמשיך לעבור"
+      correct_answer: "ה-Policy תיווצר, אבל התעבורה תמשיך לעבור"
+      hints:
+        - "מי בפועל אוכף את החוקים?"
+      video: {id: "oBf5lrmquYI", t: 1035}
+      solution: |
+        # Kubernetes שומר את ה-Policy בלי להתלונן, אבל רק תוסף רשת כמו Calico או Weave אוכף אותה. לכן תמיד בודקים שהחסימה באמת עובדת.
+    - id: 14
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ל-Pod יש readOnlyRootFilesystem: true ואין לו Volumes. הרצת בתוכו touch /tmp/test. מה יקרה?"
+      options:
+        - "הקובץ ייווצר"
+        - "שגיאה: Read-only file system"
+        - "הקובץ ייווצר ויימחק אחרי דקה"
+        - "ה-Pod יופעל מחדש"
+      correct_answer: "שגיאה: Read-only file system"
+      hints:
+        - "גם /tmp הוא חלק ממערכת הקבצים של הקונטיינר"
+      learn: "readOnlyRootFilesystem: true הופך את כל קבצי הקונטיינר לקריאה בלבד, חוץ מנתיבים שמחובר אליהם Volume."
+      video: {id: "oBf5lrmquYI", t: 584}
+      solution: |
+        # כל מערכת הקבצים לקריאה בלבד, כולל /tmp. אפליקציה שצריכה לכתוב מקבלת Volume לנתיב מסוים.
+  cleanup_commands:
+    - "kubectl delete namespace lab13"

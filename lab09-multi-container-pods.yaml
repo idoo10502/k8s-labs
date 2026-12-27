@@ -1,0 +1,309 @@
+# מבוסס על סרטון 12: Pods and Containers - Kubernetes Networking, Container Communication inside the Pod
+lab:
+  title: "Lab 09: Pod עם כמה קונטיינרים - Sidecar, Volume משותף ו-Init Container"
+  difficulty: "Intermediate"
+  estimated_time_minutes: 45
+  source_videos: [12]
+  initial_environment:
+    description: "namespace ריק בשם lab09."
+    setup_commands:
+      - "kubectl create namespace lab09"
+  tasks:
+    - id: 1
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "איך שני קונטיינרים באותו Pod מדברים זה עם זה?"
+      options: ["דרך Service", "דרך localhost ופורטים שונים", "דרך ה-IP של ה-Node", "הם לא יכולים"]
+      correct_answer: "דרך localhost ופורטים שונים"
+      hints:
+        - "קונטיינרים באותו Pod חולקים את אותה רשת"
+      video: {"id": "5cNrTU6o3Fw", "t": 424}
+      solution: |
+        # localhost:PORT
+    - id: 2
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "מה התפקיד של ה-pause container שקיים בכל Pod?"
+      options: ["לעצור את ה-Pod כשאין תעבורה", "להחזיק את ה-network namespace וה-IP של ה-Pod", "לאסוף לוגים", "לבדוק בריאות"]
+      correct_answer: "להחזיק את ה-network namespace וה-IP של ה-Pod"
+      hints:
+        - "יש קונטיינר נסתר בכל Pod שמחזיק את הרשת"
+      video: {"id": "5cNrTU6o3Fw", "t": 569}
+      solution: |
+        # בסרטון Nana מתחברת ל-docker של Minikube ומריצה docker ps | grep pause
+        # ה-pause container מחזיק את ה-network namespace של ה-Pod, שכל הקונטיינרים בו חולקים
+    - id: 3
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "קונטיינר ב-Pod 1 מנסה לגשת ל-localhost:80, ו-nginx רץ ב-Pod 2 על אותו Node. האם זה יעבוד?"
+      options: ["כן, כי הם על אותו Node", "לא, לכל Pod יש IP ו-localhost משלו", "רק אם יש Service", "רק עם hostNetwork"]
+      correct_answer: "לא, לכל Pod יש IP ו-localhost משלו"
+      hints:
+        - "localhost הוא תמיד בתוך אותו Pod"
+      video: {"id": "5cNrTU6o3Fw", "t": 424}
+      solution: |
+        # כל Pod מקבל IP ייחודי. בין Pods מדברים לפי IP או דרך Service.
+    - id: 4
+      phase: "Imperative"
+      type: "action_check"
+      question: "צור Pod בשם nginx-sidecar עם שני קונטיינרים: nginx (nginx:1.25) ו-sidecar (curlimages/curl:8.10.1 שמריץ sleep 36000)."
+      specs:
+        - "Pod: nginx-sidecar"
+        - "containers: nginx, sidecar"
+      validation_script: |
+        kubectl -n lab09 wait pod/nginx-sidecar --for=condition=Ready --timeout=90s &&
+        [ "$(kubectl -n lab09 get pod nginx-sidecar -o jsonpath='{.spec.containers[*].name}')" = "nginx sidecar" ]
+      hints:
+        - |
+            כמו בסרטון: תחת containers יש רשימה, וכל קונטיינר הוא פריט עם name ו-image משלו
+            שלד:
+            apiVersion: v1
+            kind: Pod
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              containers:
+              - name: ___
+                image: ___
+              - name: ___
+                image: ___
+                command:
+                - ___
+      video: {"id": "5cNrTU6o3Fw", "t": 452}
+      solution: |
+        apiVersion: v1
+        kind: Pod
+        metadata: {name: nginx-sidecar, namespace: lab09}
+        spec:
+          containers:
+          - {name: nginx, image: "nginx:1.25"}
+          - {name: sidecar, image: "curlimages/curl:8.10.1", command: ["sleep", "36000"]}
+    - id: 5
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "היכנס לקונטיינר sidecar ב-Pod בשם nginx-sidecar, ושלוף את דף הבית של nginx דרך localhost. מה הכותרת (title) של הדף?"
+      hints: ["ב-Pod עם כמה קונטיינרים צריך לציין לאיזה קונטיינר נכנסים (-c)"]
+      video: {"id": "5cNrTU6o3Fw", "t": 506}
+      options: ["It works!", "Welcome to nginx!", "Hello from sidecar", "404 Not Found"]
+      correct_answer: "Welcome to nginx!"
+      solution: |
+        kubectl -n lab09 exec -it nginx-sidecar -c sidecar -- sh
+        curl localhost:80          # <title>Welcome to nginx!</title>
+        exit
+        kubectl -n lab09 logs nginx-sidecar -c nginx   # רואים את הבקשה מ-localhost
+    - id: 6
+      phase: "Declarative"
+      type: "action_check"
+      question: "צור Pod בשם log-pod עם Volume משותף מסוג emptyDir: קונטיינר writer כותב שורה ל-/var/log/app/app.log כל 2 שניות, וקונטיינר reader עושה tail -f לאותו קובץ."
+      specs:
+        - "Pod: log-pod"
+        - "volume: emptyDir, mountPath /var/log/app בשני הקונטיינרים"
+        - "containers: writer, reader"
+      validation_script: |
+        kubectl -n lab09 wait pod/log-pod --for=condition=Ready --timeout=60s && sleep 5 &&
+        [ "$(kubectl -n lab09 logs log-pod -c reader | wc -l)" -ge 1 ]
+      hints:
+        - |
+            emptyDir הוא Volume זמני שחי כל עוד ה-Pod חי, ושני הקונטיינרים יכולים לחבר אותו
+            שלד:
+            apiVersion: v1
+            kind: Pod
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              volumes:
+              - name: ___
+                emptyDir: ___
+              containers:
+              - name: ___
+                image: ___
+                command:
+                - ___
+                volumeMounts:
+                - name: ___
+                  mountPath: ___
+              - name: ___
+                image: ___
+                command:
+                - ___
+                volumeMounts:
+                - name: ___
+                  mountPath: ___
+      learn: "מעבר לסרטון: emptyDir הוא Volume זמני שנוצר ריק כשה-Pod עולה ונמחק איתו. זו הדרך הנפוצה לשתף קבצים בין קונטיינרים באותו Pod (למשל sidecar של לוגים)."
+      optional: true
+      solution: |
+        apiVersion: v1
+        kind: Pod
+        metadata: {name: log-pod, namespace: lab09}
+        spec:
+          volumes: [{name: logs, emptyDir: {}}]
+          containers:
+          - name: writer
+            image: busybox:1.36
+            command: ["sh", "-c", "while true; do date >> /var/log/app/app.log; sleep 2; done"]
+            volumeMounts: [{name: logs, mountPath: /var/log/app}]
+          - name: reader
+            image: busybox:1.36
+            command: ["sh", "-c", "touch /var/log/app/app.log; tail -f /var/log/app/app.log"]
+            volumeMounts: [{name: logs, mountPath: /var/log/app}]
+    - id: 7
+      phase: "Declarative"
+      type: "action_check"
+      question: "צור Pod בשם init-demo עם Init Container שמחכה עד שה-Service בשם db-svc קיים ב-DNS, ורק אז מריץ את nginx. אחרי שהוא תקוע ב-Init, צור את db-svc ותראה אותו עולה."
+      specs:
+        - "Pod: init-demo"
+        - "initContainer: busybox, until nslookup db-svc; do sleep 2; done"
+        - "Service: db-svc (כל selector, פורט 80)"
+      validation_script: |
+        [ -n "$(kubectl -n lab09 get pod init-demo -o jsonpath='{.spec.initContainers[0].name}')" ] &&
+        kubectl -n lab09 wait pod/init-demo --for=condition=Ready --timeout=90s
+      hints:
+        - |
+            initContainers רצים ומסתיימים לפני הקונטיינרים הרגילים
+            שלד:
+            apiVersion: v1
+            kind: Pod
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              initContainers:
+              - name: ___
+                image: ___
+                command:
+                - ___
+              containers:
+              - name: ___
+                image: ___
+      learn: "מעבר לסרטון: Init Container רץ עד הסוף לפני שהקונטיינרים הראשיים מתחילים. אם הוא לא מסתיים, ה-Pod נשאר ב-Init:0/1. שימוש נפוץ: לחכות לתלות (DB, Service)."
+      optional: true
+      solution: |
+        apiVersion: v1
+        kind: Pod
+        metadata: {name: init-demo, namespace: lab09}
+        spec:
+          initContainers:
+          - name: wait-db
+            image: busybox:1.36
+            command: ["sh", "-c", "until nslookup db-svc.lab09.svc.cluster.local; do sleep 2; done"]
+          containers:
+          - {name: app, image: "nginx:1.25"}
+        # ואחרי זה:
+        # kubectl -n lab09 create service clusterip db-svc --tcp=80:80
+    - id: 8
+      phase: "Troubleshooting"
+      type: "action_check"
+      pre_task_commands:
+        - |
+          cat <<'EOF' | kubectl apply -n lab09 -f -
+          apiVersion: v1
+          kind: Pod
+          metadata: {name: port-clash}
+          spec:
+            containers:
+            - {name: api, image: "hashicorp/http-echo:1.0", args: ["-text=api", "-listen=:5678"]}
+            - {name: admin, image: "hashicorp/http-echo:1.0", args: ["-text=admin", "-listen=:5678"]}
+          EOF
+      question: "ב-Pod בשם port-clash אחד הקונטיינרים קורס כל הזמן. מצא למה ותקן, כך ששניהם ירוצו (admin צריך לענות על 5679)."
+      validation_script: |
+        kubectl -n lab09 wait pod/port-clash --for=condition=Ready --timeout=60s &&
+        kubectl -n lab09 get pod port-clash -o jsonpath='{.spec.containers[1].args}' | grep -q 5679
+      hints:
+        - "שני קונטיינרים באותו Pod לא יכולים להאזין לאותו פורט"
+      learn: "אי אפשר לשנות command או args של Pod שכבר רץ. שומרים את ה-YAML שלו לקובץ (כמו ב-Lab 02), מתקנים, ומריצים kubectl replace --force -f FILE: הפקודה מוחקת את ה-Pod ויוצרת אותו מחדש מהקובץ."
+      video: {"id": "5cNrTU6o3Fw", "t": 551}
+      solution: |
+        kubectl -n lab09 logs port-clash -c admin   # address already in use
+        kubectl -n lab09 get pod port-clash -o yaml > port-clash.yaml
+        notepad port-clash.yaml                     # בקונטיינר admin: -listen=:5678 -> -listen=:5679
+        kubectl -n lab09 replace --force -f port-clash.yaml
+    - id: 9
+      phase: "Troubleshooting"
+      type: "action_check"
+      pre_task_commands:
+        - |
+          cat <<'EOF' | kubectl apply -n lab09 -f -
+          apiVersion: v1
+          kind: Pod
+          metadata: {name: helper}
+          spec:
+            containers:
+            - {name: web, image: "nginx:1.25"}
+            - {name: tools, image: "busybox:1.36"}
+          EOF
+      question: "ה-Pod בשם helper לא מגיע ל-Ready, כי הקונטיינר tools כל הזמן נגמר ומתחיל מחדש. תקן כך שהוא יישאר לרוץ."
+      validation_script: |
+        kubectl -n lab09 wait pod/helper --for=condition=Ready --timeout=60s
+      hints:
+        - "קונטיינר שהפקודה שלו מסתיימת נחשב כאילו קרס, ו-Kubernetes מפעיל אותו מחדש"
+      video: {"id": "azuwXALfyRg", "t": 436}
+      learn: "כמו במשימה הקודמת: מתקנים בקובץ ומריצים kubectl replace --force -f FILE."
+      solution: |
+        kubectl -n lab09 logs helper -c tools          # ריק: busybox מריץ sh ומסתיים מיד
+        kubectl -n lab09 get pod helper -o yaml > helper.yaml
+        notepad helper.yaml                            # בקונטיינר tools הוסף:  command: ["sleep", "36000"]
+        kubectl -n lab09 replace --force -f helper.yaml
+    - id: 10
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "שני Pods רצים על אותו Node, ובכל אחד מהם קונטיינר שמאזין על פורט 80. מה יקרה?"
+      options:
+        - "ה-Pod השני יקרוס, כי הפורט תפוס"
+        - "ה-Pod השני יעבור לפורט 81"
+        - "שניהם יעבדו, כי לכל Pod יש IP משלו"
+        - "שניהם ייתקעו ב-Pending"
+      correct_answer: "שניהם יעבדו, כי לכל Pod יש IP משלו"
+      hints:
+        - "איפה הפורט תפוס: ב-Node או ב-Pod?"
+      video: {id: "5cNrTU6o3Fw", t: 424}
+      solution: |
+        # לכל Pod יש IP ומרחב פורטים משלו. התנגשות קורית רק בין קונטיינרים באותו Pod.
+    - id: 11
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ב-Pod יש שני קונטיינרים. אחד רץ והשני קורס שוב ושוב. מה יופיע בעמודה READY ב-kubectl get pod?"
+      options:
+        - "1/2"
+        - "2/2"
+        - "0/2"
+        - "1/1"
+      correct_answer: "1/2"
+      hints:
+        - "המספר הימני = כמה קונטיינרים יש. השמאלי = כמה מהם מוכנים"
+      video: {id: "5cNrTU6o3Fw", t: 551}
+      solution: |
+        # קונטיינר אחד מוכן מתוך שניים, לכן 1/2.
+    - id: 12
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "קונטיינר בתוך Pod קרס, ו-Kubernetes הפעיל אותו מחדש. ה-Pod עצמו לא נמחק. מה קרה לכתובת ה-IP של ה-Pod?"
+      options:
+        - "השתנתה"
+        - "נמחקה, וצריך Service חדש"
+        - "כל קונטיינר קיבל IP נפרד"
+        - "נשארה אותו דבר"
+      correct_answer: "נשארה אותו דבר"
+      hints:
+        - "מי מחזיק את הרשת של ה-Pod?"
+      video: {id: "5cNrTU6o3Fw", t: 569}
+      solution: |
+        # ה-pause container מחזיק את הרשת של ה-Pod. כל עוד ה-Pod קיים, ה-IP נשמר גם אם קונטיינר אחר קורס.
+    - id: 13
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ל-Deployment יש template עם שני קונטיינרים, nginx ו-sidecar. קבעת replicas: 3. מה ייווצר?"
+      options:
+        - "6 Pods, קונטיינר בכל אחד"
+        - "3 Pods, ובכל אחד שני קונטיינרים"
+        - "Pod אחד עם 6 קונטיינרים"
+        - "3 Pods של nginx ו-Pod אחד של sidecar"
+      correct_answer: "3 Pods, ובכל אחד שני קונטיינרים"
+      hints:
+        - "מה היחידה ש-replicas משכפל?"
+      video: {id: "5cNrTU6o3Fw", t: 452}
+      solution: |
+        # replicas משכפל Pods שלמים, עם כל הקונטיינרים שבתוכם: 3 Pods, בסך הכל 6 קונטיינרים.
+  cleanup_commands:
+    - "kubectl delete namespace lab09"

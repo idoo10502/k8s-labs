@@ -1,0 +1,383 @@
+# מבוסס על: How Prometheus Monitoring works (h4Sl21AKiDg), Setup Prometheus on K8s Part 1 (QoDqxm7ybLc), Part 2 Exporter (mLPg49b33sA). המשך ל-Lab 12
+lab:
+  title: "Lab 22: Prometheus ו-Grafana לעומק - PromQL, ServiceMonitor, Alerts ו-Dashboard"
+  difficulty: "Advanced"
+  estimated_time_minutes: 75
+  source_videos: ["Prometheus Architecture", "Prometheus Operator Part 1", "Exporter Part 2"]
+  helpers: |
+    דרישות: minikube start --cpus=4 --memory=8g   ו-helm
+    https://youtu.be/h4Sl21AKiDg   (Nana - How Prometheus works)
+    https://youtu.be/QoDqxm7ybLc   (Nana - Prometheus Operator + Helm)
+    https://youtu.be/mLPg49b33sA   (Nana - ServiceMonitor ו-Exporter)
+    שמות שנוצרים מה-release בשם monitoring:
+      Prometheus: svc/monitoring-kube-prometheus-prometheus (9090)
+      Grafana:    svc/monitoring-grafana (80), סיסמה ב-secret/monitoring-grafana
+      Alertmanager: svc/monitoring-kube-prometheus-alertmanager (9093)
+    פתיחת Prometheus בדפדפן (בטרמינל נפרד, או עם & בסוף):
+      kubectl -n monitoring port-forward svc/monitoring-kube-prometheus-prometheus 9090:9090
+      ואז http://localhost:9090
+    שאילתה מהטרמינל:
+      curl -s -G --data-urlencode 'query=up' http://localhost:9090/api/v1/query
+  initial_environment:
+    description: "ההקמה מתקינה kube-prometheus-stack (release בשם monitoring ב-namespace monitoring) אם עוד לא מותקן, ויוצרת namespace בשם lab22 עם אפליקציה בשם podinfo שחושפת מדדים ב-/metrics."
+    setup_commands:
+      - "helm repo add prometheus-community https://prometheus-community.github.io/helm-charts >/dev/null 2>&1; helm repo update >/dev/null && echo repo ok"
+      - "if helm status monitoring -n lab12-monitoring >/dev/null 2>&1; then echo 'ERROR: the stack from Lab 12 is still installed. Run Lab 12 cleanup first (helm uninstall monitoring -n lab12-monitoring)'; exit 1; fi"
+      - "helm status monitoring -n monitoring >/dev/null 2>&1 || helm install monitoring prometheus-community/kube-prometheus-stack -n monitoring --create-namespace"
+      - "kubectl create namespace lab22"
+      - |
+        kubectl apply -n lab22 -f - <<'YAML'
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: podinfo}
+        spec:
+          replicas: 1
+          selector: {matchLabels: {app: podinfo}}
+          template:
+            metadata: {labels: {app: podinfo}}
+            spec:
+              containers:
+              - name: podinfo
+                image: ghcr.io/stefanprodan/podinfo:6.7.1
+                ports: [{name: http, containerPort: 9898}]
+        ---
+        apiVersion: v1
+        kind: Service
+        metadata: {name: podinfo, labels: {app: podinfo}}
+        spec:
+          selector: {app: podinfo}
+          ports: [{name: http-metrics, port: 9898, targetPort: 9898}]
+        YAML
+  tasks:
+    - id: 1
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "איך Prometheus אוסף מדדים?"
+      options:
+        - "האפליקציות שולחות (push) מדדים ל-Prometheus"
+        - "Prometheus מושך (pull/scrape) כל כמה שניות מכתובת /metrics של כל target"
+        - "Prometheus קורא את הלוגים"
+        - "דרך etcd"
+      correct_answer: "Prometheus מושך (pull/scrape) כל כמה שניות מכתובת /metrics של כל target"
+      hints:
+        - "מי יוזם את החיבור, Prometheus או האפליקציה?"
+      video: {id: "h4Sl21AKiDg", t: 377}
+      solution: |
+        # Pull. יתרון: Prometheus יודע מיד אם target נפל (up == 0)
+    - id: 2
+      phase: "Inspection"
+      type: "action_check"
+      question: "חכה שכל ה-Pods ב-namespace monitoring יהיו Ready, ופתח את Prometheus בדפדפן (port-forward מהעזרים). ב-Status > Targets תראה מה הוא אוסף."
+      validation_script: |
+        kubectl -n monitoring wait --for=condition=Ready pod --all --timeout=240s
+      hints:
+        - "חכה ל-Ready, ואז port-forward"
+      video: {"id": "mLPg49b33sA", "t": 206}
+      solution: |
+        kubectl -n monitoring get pods
+        kubectl -n monitoring port-forward svc/monitoring-kube-prometheus-prometheus 9090:9090 &
+        # http://localhost:9090/targets
+    - id: 3
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "הרץ ב-Prometheus את השאילתה: count(kube_pod_info) by (namespace) . מה היא מחזירה?"
+      options:
+        - "כמות ה-Nodes"
+        - "כמה Pods יש בכל namespace"
+        - "צריכת CPU לפי namespace"
+        - "שגיאה"
+      correct_answer: "כמה Pods יש בכל namespace"
+      hints:
+        - "kube_pod_info = שורה לכל Pod"
+      learn: "kube-state-metrics = מצב אובייקטים (Pods, Deployments). node-exporter = מדדי מכונה. cAdvisor (בתוך kubelet) = צריכת CPU/זיכרון של קונטיינרים."
+      solution: |
+        # kube-state-metrics = מצב האובייקטים (Pods, Deployments...)
+        # node-exporter = מדדי מכונה (CPU, דיסק)
+        # cAdvisor (בתוך kubelet) = צריכת משאבים של קונטיינרים
+    - id: 4
+      phase: "Imperative"
+      type: "action_check"
+      question: "כתוב שאילתת PromQL שמחזירה את צריכת ה-CPU (בליבות) לפי namespace, ושמור אותה ב-ConfigMap בשם promql ב-lab22, במפתח cpu. הבדיקה מריצה את השאילתה שלך."
+      specs: ["ConfigMap: promql, key: cpu", "מדד: container_cpu_usage_seconds_total", "rate על 5m, sum by namespace"]
+      validation_script: |
+        q=$(kubectl -n lab22 get cm promql -o jsonpath='{.data.cpu}') && [ -n "$q" ] &&
+        echo "$q" | grep -q container_cpu_usage_seconds_total && echo "$q" | grep -q namespace || exit 1
+        kubectl -n monitoring port-forward svc/monitoring-kube-prometheus-prometheus 19090:9090 >/dev/null 2>&1 & PF=$!
+        sleep 5
+        out=$(curl -s -G --data-urlencode "query=$q" http://localhost:19090/api/v1/query); kill $PF
+        echo "$out" | head -c 400; echo
+        echo "$out" | grep -q '"status":"success"' && echo "$out" | grep -q '"namespace":"monitoring"'
+      hints:
+        - |
+            counter של CPU מחשבים עם rate, ואז מסכמים
+            שלד:
+            apiVersion: v1
+            kind: ConfigMap
+            metadata:
+              name: ___
+              namespace: ___
+            data:
+              cpu: sum(rate(___[5m])) by (___)
+      learn: "PromQL: rate(counter[5m]) = קצב שינוי לשנייה (ב-CPU: ליבות). sum(...) by (label) = סכום לפי label."
+      solution: |
+        notepad promql.yaml
+
+        apiVersion: v1
+        kind: ConfigMap
+        metadata:
+          name: promql
+          namespace: lab22
+        data:
+          cpu: sum(rate(container_cpu_usage_seconds_total[5m])) by (namespace)
+
+        kubectl apply -f promql.yaml
+    - id: 5
+      phase: "Declarative"
+      type: "action_check"
+      question: "Prometheus עדיין לא אוסף את podinfo. צור ServiceMonitor בשם podinfo ב-lab22 שיגרום ל-Prometheus לאסוף ממנו (פורט http-metrics, נתיב /metrics). ודא שהוא מופיע ב-Targets כ-UP."
+      specs:
+        - "ServiceMonitor: podinfo (lab22)"
+        - "label: release: monitoring (אחרת Prometheus מתעלם ממנו!)"
+        - "selector: app=podinfo, endpoint port: http-metrics, interval: 15s"
+      validation_script: |
+        kubectl -n monitoring port-forward svc/monitoring-kube-prometheus-prometheus 19090:9090 >/dev/null 2>&1 & PF=$!
+        sleep 5; ok=1
+        for i in $(seq 1 12); do
+          curl -s -G --data-urlencode 'query=up{namespace="lab22"}' http://localhost:19090/api/v1/query | grep -q '"1"\]' && { ok=0; break; }
+          sleep 10
+        done
+        kill $PF; exit $ok
+      hints:
+        - |
+            ServiceMonitor צריך label ש-Prometheus בוחר, ו-selector ל-Service
+            שלד:
+            apiVersion: monitoring.coreos.com/v1
+            kind: ServiceMonitor
+            metadata:
+              name: ___
+              namespace: ___
+              labels:
+                release: ___
+            spec:
+              selector:
+                matchLabels:
+                  app: ___
+              endpoints:
+              - port: ___
+                path: ___
+                interval: ___
+      solution: |
+        apiVersion: monitoring.coreos.com/v1
+        kind: ServiceMonitor
+        metadata:
+          name: podinfo
+          namespace: lab22
+          labels: {release: monitoring}
+        spec:
+          selector: {matchLabels: {app: podinfo}}
+          endpoints:
+          - port: http-metrics
+            path: /metrics
+            interval: 15s
+    - id: 6
+      phase: "Declarative"
+      type: "action_check"
+      question: "צור PrometheusRule בשם podinfo-alerts עם Alert בשם PodinfoDown שיורה אם אין אף target חי של podinfo במשך 30 שניות. שים לב: כשה-Deployment ב-0 רפליקות, הסדרה up בכלל נעלמת, אז up == 0 לא מספיק."
+      specs:
+        - "PrometheusRule: podinfo-alerts (lab22), label release: monitoring"
+        - "alert: PodinfoDown, for: 30s, severity: critical"
+        - "רמז ל-expr: absent(...) או sum(...) == 0"
+      validation_script: |
+        kubectl -n monitoring port-forward svc/monitoring-kube-prometheus-prometheus 19090:9090 >/dev/null 2>&1 & PF=$!
+        sleep 5; ok=1
+        for i in $(seq 1 9); do
+          curl -s http://localhost:19090/api/v1/rules | grep -q '"name":"PodinfoDown"' && { ok=0; break; }
+          sleep 10
+        done
+        kill $PF; exit $ok
+      hints:
+        - |
+            Rule צריכה גם label של release
+            שלד:
+            apiVersion: monitoring.coreos.com/v1
+            kind: PrometheusRule
+            metadata:
+              name: ___
+              namespace: ___
+              labels:
+                release: ___
+            spec:
+              groups:
+              - name: ___
+                rules:
+                - alert: ___
+                  expr: ___
+                  for: ___
+                  labels:
+                    severity: ___
+                  annotations:
+                    summary: ___
+      learn: "absent(EXPR) מחזיר ערך רק כשאין אף סדרה שמתאימה ל-EXPR. כך תופסים מצב שבו ה-target נעלם לגמרי. for: 30s = התנאי צריך להתקיים 30 שניות לפני שה-Alert יורה."
+      solution: |
+        apiVersion: monitoring.coreos.com/v1
+        kind: PrometheusRule
+        metadata:
+          name: podinfo-alerts
+          namespace: lab22
+          labels: {release: monitoring}
+        spec:
+          groups:
+          - name: podinfo
+            rules:
+            - alert: PodinfoDown
+              expr: absent(up{namespace="lab22", service="podinfo"} == 1)
+              for: 30s
+              labels: {severity: critical}
+              annotations:
+                summary: "podinfo is down"
+    - id: 7
+      phase: "Troubleshooting"
+      type: "action_check"
+      question: "מוזרקת תקלה: podinfo ירד ל-0 רפליקות. ודא שה-Alert בשם PodinfoDown עובר ל-FIRING (ב-Prometheus תחת Alerts, או ב-Alertmanager), ואז החזר את podinfo לרפליקה אחת."
+      pre_task_commands:
+        - "kubectl -n lab22 scale deploy podinfo --replicas=0"
+      validation_script: |
+        kubectl -n monitoring port-forward svc/monitoring-kube-prometheus-prometheus 19090:9090 >/dev/null 2>&1 & PF=$!
+        sleep 5
+        hist=$(curl -s -G --data-urlencode 'query=max_over_time(ALERTS{alertname="PodinfoDown",alertstate="firing"}[30m])' http://localhost:19090/api/v1/query)
+        kill $PF
+        echo "$hist" | grep -q '"1"\]' || { echo "the alert never fired"; exit 1; }
+        [ "$(kubectl -n lab22 get deploy podinfo -o jsonpath='{.status.readyReplicas}')" = "1" ]
+      hints:
+        - "Pending ואז Firing"
+      solution: |
+        # http://localhost:9090/alerts  -> PodinfoDown: Pending ואז Firing
+        kubectl -n monitoring port-forward svc/monitoring-kube-prometheus-alertmanager 9093:9093 &
+        # http://localhost:9093
+        kubectl -n lab22 scale deploy podinfo --replicas=1     # מחזירים למצב תקין (או edit)
+    - id: 8
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "היכנס ל-Grafana (port-forward ל-svc/monitoring-grafana פורט 80, משתמש admin, הסיסמה ב-Secret). איזה Data Source כבר מוגדר?"
+      options: ["אף אחד", "Prometheus (ו-Alertmanager), שהוגדרו אוטומטית ע\"י ה-Chart", "Elasticsearch", "MySQL"]
+      correct_answer: "Prometheus (ו-Alertmanager), שהוגדרו אוטומטית ע\"י ה-Chart"
+      hints:
+        - "Grafana של ה-Chart כבר מחוברת"
+      video: {"id": "QoDqxm7ybLc", "t": 1192}
+      solution: |
+        kubectl -n monitoring get secret monitoring-grafana -o jsonpath='{.data.admin-password}' | base64 -d; echo
+        kubectl -n monitoring port-forward svc/monitoring-grafana 3000:80 &
+        # http://localhost:3000 -> Connections > Data sources
+        # כדאי גם לפתוח: Dashboards > Kubernetes / Compute Resources / Namespace (Pods)
+    - id: 9
+      phase: "Declarative"
+      type: "action_check"
+      question: "Dashboard as Code: צור ConfigMap בשם lab22-dashboard ב-namespace monitoring עם label grafana_dashboard=1, שמכיל Dashboard בשם Lab22 Podinfo עם פאנל אחד של השאילתה מ-משימה 4. ה-sidecar של Grafana טוען אותו אוטומטית."
+      specs:
+        - "ConfigMap: lab22-dashboard (namespace monitoring)"
+        - "label: grafana_dashboard: \"1\""
+        - "key: lab22.json, title: Lab22 Podinfo"
+      validation_script: |
+        pw=$(kubectl -n monitoring get secret monitoring-grafana -o jsonpath='{.data.admin-password}' | base64 -d)
+        kubectl -n monitoring port-forward svc/monitoring-grafana 13000:80 >/dev/null 2>&1 & PF=$!
+        sleep 5; ok=1
+        for i in $(seq 1 9); do
+          curl -s -u "admin:$pw" "http://localhost:13000/api/search?query=Lab22" | grep -q 'Lab22 Podinfo' && { ok=0; break; }
+          sleep 10
+        done
+        kill $PF; exit $ok
+      hints:
+        - |
+            sidecar של Grafana טוען ConfigMaps עם label מסוים
+            שלד:
+            apiVersion: v1
+            kind: ConfigMap
+            metadata:
+              name: ___
+              namespace: ___
+              labels:
+                grafana_dashboard: ___
+            data:
+              lab22.json: |
+                ___
+      solution: |
+        apiVersion: v1
+        kind: ConfigMap
+        metadata:
+          name: lab22-dashboard
+          namespace: monitoring
+          labels: {grafana_dashboard: "1"}
+        data:
+          lab22.json: |
+            {
+              "title": "Lab22 Podinfo",
+              "panels": [
+                {"type": "timeseries", "title": "CPU by namespace",
+                 "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+                 "targets": [{"expr": "sum(rate(container_cpu_usage_seconds_total[5m])) by (namespace)"}]},
+                {"type": "stat", "title": "podinfo up",
+                 "gridPos": {"x": 12, "y": 0, "w": 6, "h": 8},
+                 "targets": [{"expr": "sum(up{namespace=\"lab22\"})"}]}
+              ]
+            }
+    - id: 10
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ב-Alert כתוב for: 5m. התנאי התקיים במשך 2 דקות ואז הסתדר לבד. מה קרה?"
+      options:
+        - "ה-Alert ירה פעם אחת"
+        - "ה-Alert היה ב-Pending ולא נשלחה התראה"
+        - "ה-Alert ירה ונשאר פעיל 5 דקות"
+        - "ה-Alert נמחק"
+      correct_answer: "ה-Alert היה ב-Pending ולא נשלחה התראה"
+      hints:
+        - "כמה זמן התנאי צריך להתקיים ברצף?"
+      solution: |
+        # for מסנן תקלות קצרות. רק אחרי 5 דקות רצופות ה-Alert עובר מ-Pending ל-Firing.
+    - id: 11
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "הגדלת את podinfo מרפליקה אחת ל-3. ה-ServiceMonitor שלו לא השתנה. כמה Targets של podinfo יהיו ב-Prometheus?"
+      options:
+        - "1, דרך ה-Service"
+        - "0, צריך ServiceMonitor לכל Pod"
+        - "3, אחד לכל Pod"
+        - "4"
+      correct_answer: "3, אחד לכל Pod"
+      hints:
+        - "Prometheus פונה ל-Service עצמו, או ל-Pods שמאחוריו?"
+      solution: |
+        # ServiceMonitor מוצא את ה-Endpoints של ה-Service, ו-Prometheus אוסף מכל Pod בנפרד. לכן Pod חדש מנוטר אוטומטית.
+    - id: 12
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "יצרת ConfigMap עם Dashboard תקין ל-Grafana, אבל שכחת את ה-label בשם grafana_dashboard. מה תראה ב-Grafana?"
+      options:
+        - "ה-Dashboard לא יופיע"
+        - "ה-Dashboard יופיע ריק"
+        - "הודעת שגיאה בדף הבית"
+        - "ה-Dashboard יופיע בלי שם"
+      correct_answer: "ה-Dashboard לא יופיע"
+      hints:
+        - "איך ה-sidecar יודע אילו ConfigMaps לטעון?"
+      solution: |
+        # ה-sidecar מחפש ConfigMaps לפי ה-label. בלעדיו הוא מתעלם ממנו, בלי שגיאה.
+    - id: 13
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "המונה http_requests_total של Pod מסוים הגיע ל-5000, ואז הקונטיינר הופעל מחדש. איזה ערך המונה יציג מיד אחרי העלייה?"
+      options:
+        - "5000"
+        - "5001"
+        - "הוא ייעלם לתמיד"
+        - "קרוב ל-0"
+      correct_answer: "קרוב ל-0"
+      hints:
+        - "איפה האפליקציה שומרת את המונה?"
+      learn: "Counter הוא מונה שהאפליקציה מחזיקה בזיכרון שלה, והוא רק עולה כל עוד התהליך חי."
+      solution: |
+        # המונה נשמר בזיכרון ומתחיל מחדש. rate() מזהה את האיפוס ומתקן אותו, ולכן משתמשים בו ולא בערך הגולמי.
+  cleanup_commands:
+    - "kubectl delete namespace lab22 --wait=false"
+    - "kubectl -n monitoring delete configmap lab22-dashboard --ignore-not-found"
+    - "echo 'kube-prometheus-stack left installed. To remove: helm uninstall monitoring -n monitoring'"

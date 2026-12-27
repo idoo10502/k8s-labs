@@ -1,0 +1,330 @@
+# מבוסס על סרטון 16: Kubernetes StatefulSet simply explained - Deployment vs StatefulSet
+lab:
+  title: "Lab 11: StatefulSet - זהות קבועה, אחסון לכל Pod וסדר עלייה"
+  difficulty: "Advanced"
+  estimated_time_minutes: 50
+  source_videos: [16]
+  initial_environment:
+    description: "namespace ריק בשם lab11. StorageClass בשם standard זמין."
+    setup_commands:
+      - "kubectl create namespace lab11"
+  tasks:
+    - id: 1
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "מה ההבדל בשמות של Pods בין Deployment ל-StatefulSet בשם web?"
+      options: ["אין הבדל", "ב-Deployment יש סיומת אקראית, וב-StatefulSet יש מספר סידורי: web-0, web-1", "ב-StatefulSet השמות אקראיים", "StatefulSet לא נותן שמות"]
+      correct_answer: "ב-Deployment יש סיומת אקראית, וב-StatefulSet יש מספר סידורי: web-0, web-1"
+      hints:
+        - "StatefulSet נותן לכל Pod זהות קבועה"
+      video: {"id": "pPQKAR1pA9U", "t": 716}
+      solution: |
+        # web-0, web-1, web-2
+    - id: 2
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "באיזה סדר StatefulSet יוצר Pods כברירת מחדל?"
+      options: ["כולם במקביל", "אחד אחרי השני, ה-Pod הבא נוצר רק כשהקודם Running ו-Ready", "בסדר אקראי", "מהגבוה לנמוך"]
+      correct_answer: "אחד אחרי השני, ה-Pod הבא נוצר רק כשהקודם Running ו-Ready"
+      hints:
+        - "StatefulSet זהיר: Pod הבא רק אחרי שהקודם מוכן"
+      video: {"id": "pPQKAR1pA9U", "t": 732}
+      solution: |
+        # OrderedReady: 0, ואז 1, ואז 2. מחיקה בסדר הפוך.
+    - id: 3
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "Pod בשם db-1 שייך ל-StatefulSet שה-serviceName שלו הוא db-hs. מה שם ה-DNS האישי של ה-Pod (מתוך אותו namespace)?"
+      options: ["db-1", "db-1.db-hs", "db-hs-1", "db.db-hs-1"]
+      correct_answer: "db-1.db-hs"
+      hints: ["השם האישי בנוי משם ה-Pod ומשם ה-Service המנהל (governing service)"]
+      video: {"id": "pPQKAR1pA9U", "t": 799}
+      solution: |
+        # שם ה-Pod + שם ה-governing service: db-1.db-hs
+        # (השם המלא: db-1.db-hs.lab11.svc.cluster.local)
+    - id: 4
+      phase: "Declarative"
+      type: "action_check"
+      question: "כתוב קובץ web-hs.yaml עם Headless Service בשם web-hs, עם selector app: web-sts ופורט 80, והחל אותו."
+      specs:
+        - "Name: web-hs"
+        - "clusterIP: None"
+      validation_script: |
+        [ "$(kubectl -n lab11 get svc web-hs -o jsonpath='{.spec.clusterIP}')" = "None" ]
+      hints:
+        - |
+            כמו ב-Lab 04: Headless = clusterIP: None
+            שלד:
+            apiVersion: v1
+            kind: Service
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              clusterIP: ___
+              selector:
+                app: ___
+              ports:
+              - port: ___
+                targetPort: ___
+      video: {"id": "T4Z7visMM4E", "t": 1032}
+      solution: |
+        notepad web-hs.yaml
+
+        apiVersion: v1
+        kind: Service
+        metadata:
+          name: web-hs
+          namespace: lab11
+        spec:
+          clusterIP: None
+          selector:
+            app: web-sts
+          ports:
+            - port: 80
+              targetPort: 80
+
+        kubectl apply -f web-hs.yaml
+    - id: 5
+      phase: "Declarative"
+      type: "action_check"
+      question: "צור StatefulSet בשם web-sts עם 3 רפליקות של nginx:1.25, serviceName בשם web-hs, ו-volumeClaimTemplate בשם www (100Mi, standard) שמחובר ל-/usr/share/nginx/html."
+      specs:
+        - "Name: web-sts, replicas 3"
+        - "serviceName: web-hs"
+        - "volumeClaimTemplates: www, 100Mi"
+      validation_script: |
+        kubectl -n lab11 rollout status sts/web-sts --timeout=180s &&
+        for i in 0 1 2; do kubectl -n lab11 get pvc www-web-sts-$i >/dev/null || exit 1; done
+      hints:
+        - |
+            StatefulSet דומה ל-Deployment, עם serviceName ו-volumeClaimTemplates
+            שלד:
+            apiVersion: apps/v1
+            kind: StatefulSet
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              serviceName: ___
+              replicas: ___
+              selector:
+                matchLabels:
+                  app: ___
+              template:
+                metadata:
+                  labels:
+                    app: ___
+                spec:
+                  containers:
+                  - name: ___
+                    image: ___
+                    volumeMounts:
+                    - name: ___
+                      mountPath: ___
+              volumeClaimTemplates:
+              - metadata:
+                  name: ___
+                spec:
+                  accessModes:
+                  - ___
+                  storageClassName: ___
+                  resources:
+                    requests:
+                      storage: ___
+      learn: "הסרטון מסביר את הרעיון בלי קובץ. המבנה: כמו Deployment, עם kind: StatefulSet, שדה serviceName (ה-Headless Service), ו-volumeClaimTemplates שיוצר PVC נפרד לכל Pod (www-web-sts-0, www-web-sts-1...)."
+      video: {"id": "pPQKAR1pA9U", "t": 616}
+      solution: |
+        apiVersion: apps/v1
+        kind: StatefulSet
+        metadata: {name: web-sts, namespace: lab11}
+        spec:
+          serviceName: web-hs
+          replicas: 3
+          selector: {matchLabels: {app: web-sts}}
+          template:
+            metadata: {labels: {app: web-sts}}
+            spec:
+              containers:
+              - name: nginx
+                image: nginx:1.25
+                volumeMounts: [{name: www, mountPath: /usr/share/nginx/html}]
+          volumeClaimTemplates:
+          - metadata: {name: www}
+            spec:
+              accessModes: [ReadWriteOnce]
+              storageClassName: standard
+              resources: {requests: {storage: 100Mi}}
+    - id: 6
+      phase: "Declarative"
+      type: "action_check"
+      question: "בכל אחד מה-Pods, כתוב את שם ה-Pod לקובץ index.html. ודא שבקשה ל-web-sts-1.web-hs מחזירה web-sts-1."
+      validation_script: |
+        kubectl -n lab11 run chk-$RANDOM --rm -i --restart=Never --image=busybox:1.36 -- wget -qO- -T 5 http://web-sts-1.web-hs | grep -qx web-sts-1
+      hints:
+        - "לולאת for על 0, 1, 2 עם exec"
+      video: {"id": "pPQKAR1pA9U", "t": 799}
+      solution: |
+        kubectl -n lab11 exec web-sts-0 -- sh -c 'hostname > /usr/share/nginx/html/index.html'
+        kubectl -n lab11 exec web-sts-1 -- sh -c 'hostname > /usr/share/nginx/html/index.html'
+        kubectl -n lab11 exec web-sts-2 -- sh -c 'hostname > /usr/share/nginx/html/index.html'
+    - id: 7
+      phase: "Declarative"
+      type: "action_check"
+      question: "מחק את ה-Pod בשם web-sts-1. ודא שהוא חוזר עם אותו שם ועם אותם נתונים."
+      validation_script: |
+        kubectl -n lab11 wait pod/web-sts-1 --for=condition=Ready --timeout=90s &&
+        [ "$(kubectl -n lab11 get pod web-sts-1 -o jsonpath='{.status.containerStatuses[0].restartCount}')" = "0" ] &&
+        [ "$(kubectl -n lab11 get pod web-sts-1 -o jsonpath='{.metadata.creationTimestamp}')" \> "$(kubectl -n lab11 get pod web-sts-0 -o jsonpath='{.metadata.creationTimestamp}')" ] &&
+        kubectl -n lab11 exec web-sts-1 -- cat /usr/share/nginx/html/index.html | grep -qx web-sts-1
+      hints:
+        - "מחק ותצפה עם -w"
+      video: {"id": "pPQKAR1pA9U", "t": 331}
+      solution: |
+        kubectl -n lab11 delete pod web-sts-1
+        kubectl -n lab11 get pods -w
+    - id: 8
+      phase: "Declarative"
+      type: "multiple_choice"
+      question: "הקטן את web-sts לרפליקה אחת. מה קורה ל-PVCs של web-sts-1 ו-web-sts-2?"
+      options: ["נמחקים", "נשארים, כדי שהנתונים יחזרו אם נגדיל שוב", "עוברים ל-web-sts-0", "הופכים ל-PV"]
+      correct_answer: "נשארים, כדי שהנתונים יחזרו אם נגדיל שוב"
+      hints:
+        - "scale ואז get pvc"
+      video: {"id": "pPQKAR1pA9U", "t": 758}
+      solution: |
+        kubectl -n lab11 edit statefulset web-sts   # replicas: 1
+        kubectl -n lab11 get pods                   # web-sts-2 נמחק ראשון, אחריו web-sts-1
+        kubectl -n lab11 get pvc                    # ה-PVCs נשארים
+    - id: 9
+      phase: "Troubleshooting"
+      type: "action_check"
+      pre_task_commands:
+        - |
+          cat <<'EOF' | kubectl apply -n lab11 -f -
+          apiVersion: apps/v1
+          kind: StatefulSet
+          metadata: {name: db}
+          spec:
+            serviceName: db-hs
+            replicas: 2
+            selector: {matchLabels: {app: db}}
+            template:
+              metadata: {labels: {app: db}}
+              spec:
+                containers: [{name: redis, image: "redis:7", volumeMounts: [{name: data, mountPath: /data}]}]
+            volumeClaimTemplates:
+            - metadata: {name: data}
+              spec: {accessModes: [ReadWriteOnce], storageClassName: premium, resources: {requests: {storage: 100Mi}}}
+          EOF
+      question: "ה-StatefulSet בשם db לא מתחיל אף Pod. תקן כך ששתי הרפליקות ירוצו, ושיהיה Headless Service בשם db-hs."
+      validation_script: |
+        kubectl -n lab11 rollout status sts/db --timeout=180s &&
+        [ "$(kubectl -n lab11 get svc db-hs -o jsonpath='{.spec.clusterIP}')" = "None" ]
+      hints: ["Pod לא נוצר, אבל PVC כן. מה מצב ה-PVC? (describe)"]
+      video: {"id": "pPQKAR1pA9U", "t": 616}
+      solution: |
+        kubectl -n lab11 get pvc
+        kubectl -n lab11 describe pvc data-db-0     # storageclass "premium" not found
+        kubectl -n lab11 get statefulset db -o yaml > db.yaml
+        notepad db.yaml                             # storageClassName: premium -> standard
+        kubectl -n lab11 delete pvc data-db-0
+        kubectl -n lab11 replace --force -f db.yaml # volumeClaimTemplates לא ניתן לעריכה, לכן מוחקים ויוצרים מחדש
+        notepad db-hs.yaml                          # Headless Service כמו web-hs: name db-hs, selector app: db, port 6379
+        kubectl apply -f db-hs.yaml
+    - id: 10
+      phase: "Troubleshooting"
+      type: "action_check"
+      pre_task_commands:
+        - |
+          cat <<'EOF' | kubectl apply -n lab11 -f -
+          apiVersion: apps/v1
+          kind: StatefulSet
+          metadata: {name: queue}
+          spec:
+            serviceName: queue
+            replicas: 3
+            selector: {matchLabels: {app: queue}}
+            template:
+              metadata: {labels: {app: queue}}
+              spec:
+                containers:
+                - name: q
+                  image: nginx:1.25
+                  readinessProbe: {httpGet: {path: /healthz, port: 80}, periodSeconds: 3}
+          EOF
+      question: "ה-StatefulSet בשם queue אמור להריץ 3 Pods, אבל רק queue-0 קיים והוא לא Ready. מצא למה queue-1 לא נוצר, ותקן."
+      validation_script: |
+        kubectl -n lab11 rollout status sts/queue --timeout=120s &&
+        [ "$(kubectl -n lab11 get sts queue -o jsonpath='{.status.readyReplicas}')" = "3" ]
+      hints:
+        - "OrderedReady: queue-1 מחכה ש-queue-0 יהיה Ready"
+      learn: "מעבר לסרטון: Readiness Probe בודק אם הקונטיינר מוכן לקבל תעבורה (פירוט מלא ב-Lab 15). כמו שראית בסרטון, StatefulSet לא יוצר את ה-Pod הבא עד שהקודם מוכן."
+      optional: true
+      video: {"id": "pPQKAR1pA9U", "t": 740}
+      solution: |
+        kubectl -n lab11 describe pod queue-0          # Readiness probe failed: 404
+        kubectl -n lab11 edit statefulset queue         # readinessProbe.httpGet.path: /healthz -> /
+        kubectl -n lab11 delete pod queue-0             # אם הוא לא מתחלף מעצמו
+    - id: 11
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "StatefulSet בשם web רץ עם 3 רפליקות: web-0, web-1 ו-web-2. הקטנת ל-2 רפליקות. איזה Pod יימחק?"
+      options:
+        - "web-0"
+        - "web-2"
+        - "אחד אקראי"
+        - "web-1"
+      correct_answer: "web-2"
+      hints:
+        - "המחיקה היא בסדר הפוך ליצירה"
+      video: {id: "pPQKAR1pA9U", t: 740}
+      solution: |
+        # StatefulSet מוחק מהמספר הגבוה לנמוך. כך web-0, שבדרך כלל הוא הראשי, נשאר אחרון.
+    - id: 12
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ל-StatefulSet יש 3 רפליקות ו-volumeClaimTemplate אחד. כמה PVCs תראה ב-kubectl get pvc?"
+      options:
+        - "1, משותף לכולם"
+        - "0, StatefulSet לא צריך PVC"
+        - "6"
+        - "3, אחד לכל Pod"
+      correct_answer: "3, אחד לכל Pod"
+      hints:
+        - "למה מסדי נתונים לא יכולים לחלוק את אותו אחסון?"
+      video: {id: "pPQKAR1pA9U", t: 616}
+      solution: |
+        # התבנית יוצרת PVC נפרד לכל Pod, וכל רפליקה שומרת את הנתונים שלה.
+    - id: 13
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ה-Pod בשם db-1 של StatefulSet נמחק ונוצר מחדש. מה עלול להשתנות?"
+      options:
+        - "כתובת ה-IP שלו"
+        - "השם שלו"
+        - "ה-PVC שלו"
+        - "שם ה-DNS שלו"
+      correct_answer: "כתובת ה-IP שלו"
+      hints:
+        - "מה שייך לזהות הקבועה, ומה לא?"
+      video: {id: "pPQKAR1pA9U", t: 799}
+      solution: |
+        # השם, ה-DNS וה-PVC נשארים. ה-IP יכול להשתנות, ולכן פונים לפי שם.
+    - id: 14
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ב-StatefulSet בשם db עם Headless Service בשם db-hs, רק db-0 (ה-master) מקבל כתיבות. לאיזו כתובת האפליקציה צריכה לשלוח כתיבה?"
+      options:
+        - "db-hs"
+        - "ה-IP הנוכחי של db-0"
+        - "db-0.db-hs"
+        - "db"
+      correct_answer: "db-0.db-hs"
+      hints:
+        - "צריך כתובת קבועה שמובילה ל-Pod אחד מסוים"
+      video: {id: "pPQKAR1pA9U", t: 799}
+      solution: |
+        # db-0.db-hs תמיד מוביל ל-db-0. הכתובת db-hs לבדה מחזירה את הכתובות של כל ה-Pods.
+  cleanup_commands:
+    - "kubectl delete namespace lab11"

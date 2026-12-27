@@ -1,0 +1,346 @@
+# מבוסס על: Kubernetes Security Best Practices (oBf5lrmquYI), Kubernetes Services (T4Z7visMM4E), Networking Concepts (w0SQGCt-6Ro)
+lab:
+  title: "Lab 18: DNS בקלאסטר ו-Network Policies לעומק"
+  difficulty: "Advanced"
+  estimated_time_minutes: 60
+  source_videos: ["Security Best Practices", "Services explained", "Networking Concepts"]
+  helpers: |
+    חשוב: NetworkPolicy נאכף רק אם ה-CNI תומך. הפעל את Minikube כך (פעם אחת, לפני ההקמה):
+      minikube delete && minikube start --cni=calico
+    https://youtu.be/oBf5lrmquYI   (Nana - Security Best Practices, כולל NetworkPolicy)
+    https://youtu.be/T4Z7visMM4E   (Nana - Services, כולל DNS של Service)
+    https://kubernetes.io/docs/concepts/services-networking/network-policies/
+    בדיקת חיבור: kubectl -n lab18 exec frontend -- curl -s -m 3 backend
+  initial_environment:
+    description: "ב-namespace בשם lab18: Pod בשם frontend (curl), Deployment בשם backend ו-Deployment בשם db (שניהם nginx) עם Services. ב-namespace בשם lab18-other יש Pod בשם intruder."
+    setup_commands:
+      - "kubectl -n kube-system get pods -l k8s-app=calico-node | grep -q Running || echo 'WARNING: calico not found. NetworkPolicy will NOT be enforced. Run: minikube delete && minikube start --cni=calico'"
+      - "kubectl create namespace lab18 && kubectl create namespace lab18-other"
+      - "kubectl -n lab18 run frontend --image=curlimages/curl:8.10.1 --labels=role=frontend --command -- sleep 36000"
+      - "kubectl -n lab18 create deployment backend --image=nginx:1.25 && kubectl -n lab18 expose deployment backend --port=80"
+      - "kubectl -n lab18 create deployment db --image=nginx:1.25 && kubectl -n lab18 expose deployment db --port=80"
+      - "kubectl -n lab18-other run intruder --image=curlimages/curl:8.10.1 --command -- sleep 36000"
+      - "kubectl -n lab18 wait --for=condition=Ready pod --all --timeout=120s"
+  tasks:
+    - id: 1
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "מה שם ה-DNS המלא (FQDN) של ה-Service בשם backend ב-namespace lab18?"
+      options: ["backend.lab18", "backend.lab18.svc.cluster.local", "lab18.backend.cluster.local", "backend.svc.lab18.local"]
+      correct_answer: "backend.lab18.svc.cluster.local"
+      hints:
+        - "DNS בקלאסטר בנוי מ-Service, namespace וסיומת קבועה"
+      learn: "CoreDNS (מאחורי ה-Service kube-dns) עונה על שמות בקלאסטר: SERVICE.NAMESPACE.svc.cluster.local."
+      video: {id: "w0SQGCt-6Ro", t: 269}
+      solution: |
+        kubectl -n lab18 exec frontend -- nslookup backend
+        # <service>.<namespace>.svc.cluster.local
+    - id: 2
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "הרץ kubectl -n lab18 exec frontend -- cat /etc/resolv.conf. כתובת ה-nameserver שייכת ל-Service איזה?"
+      options: ["kube-dns ב-namespace kube-system (מאחוריו CoreDNS)", "ה-DNS של המחשב שלך", "kube-apiserver", "ה-Service בשם backend"]
+      correct_answer: "kube-dns ב-namespace kube-system (מאחוריו CoreDNS)"
+      hints:
+        - "/etc/resolv.conf בכל Pod מצביע על שרת DNS של הקלאסטר"
+      learn: "ב-resolv.conf של כל Pod: nameserver = ה-IP של kube-dns, ושורת search עם NAMESPACE.svc.cluster.local, ולכן שם קצר עובד רק באותו namespace."
+      solution: |
+        kubectl -n lab18 exec frontend -- cat /etc/resolv.conf
+        kubectl -n kube-system get svc kube-dns
+        kubectl -n kube-system get pods -l k8s-app=kube-dns    # coredns
+        # שים לב לשורת search: היא מה שמאפשר לכתוב רק "backend" מאותו namespace
+    - id: 3
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "מ-intruder (ב-lab18-other) הרץ curl -m 3 backend. זה נכשל. למה?"
+      options:
+        - "יש NetworkPolicy שחוסם"
+        - "השם הקצר backend מחופש לפי ה-search domain של lab18-other. צריך backend.lab18"
+        - "אסור לתקשר בין namespaces"
+        - "nginx לא מאזין"
+      correct_answer: "השם הקצר backend מחופש לפי ה-search domain של lab18-other. צריך backend.lab18"
+      hints:
+        - "השם הקצר backend מחופש לפי ה-namespace של ה-Pod ששואל"
+      solution: |
+        kubectl -n lab18-other exec intruder -- curl -s -m 3 backend          # Could not resolve host
+        kubectl -n lab18-other exec intruder -- curl -s -m 3 backend.lab18    # עובד! אין שום חסימה כרגע
+    - id: 4
+      phase: "Declarative"
+      type: "action_check"
+      question: "צור NetworkPolicy בשם default-deny ב-lab18 שחוסמת את כל התעבורה הנכנסת (Ingress) לכל ה-Pods ב-namespace."
+      specs: ["NetworkPolicy: default-deny", "podSelector: {} (כל ה-Pods)", "policyTypes: [Ingress], בלי חוקי ingress"]
+      validation_script: |
+        kubectl -n lab18 get netpol default-deny >/dev/null &&
+        ! kubectl -n lab18 exec frontend -- curl -s -m 3 backend >/dev/null &&
+        ! kubectl -n lab18-other exec intruder -- curl -s -m 3 db.lab18 >/dev/null
+      hints:
+        - |
+            podSelector ריק בוחר את כל ה-Pods
+            שלד:
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              podSelector: ___
+              policyTypes:
+              - ___
+      learn: "NetworkPolicy היא allow-list: Pod שנבחר ע\"י Policy מקבל רק מה שמותר במפורש. כמה Policies על אותו Pod מתחברות (OR). צריך CNI שתומך (כאן Calico)."
+      solution: |
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata: {name: default-deny, namespace: lab18}
+        spec:
+          podSelector: {}
+          policyTypes: ["Ingress"]
+    - id: 5
+      phase: "Declarative"
+      type: "action_check"
+      question: "אפשר רק ל-Pods עם role=frontend לגשת ל-backend בפורט 80. שם: allow-frontend-to-backend."
+      specs: ["NetworkPolicy: allow-frontend-to-backend", "podSelector: app=backend", "from: podSelector role=frontend", "port: TCP 80"]
+      validation_script: |
+        kubectl -n lab18 exec frontend -- curl -s -m 3 backend | grep -q nginx &&
+        ! kubectl -n lab18-other exec intruder -- curl -s -m 3 backend.lab18 >/dev/null
+      hints:
+        - |
+            Policy חדשה שפותחת חור: על backend, from Pods עם role=frontend
+            שלד:
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              podSelector:
+                matchLabels:
+                  app: ___
+              policyTypes:
+              - ___
+              ingress:
+              - from:
+                - podSelector:
+                    matchLabels:
+                      role: ___
+                ports:
+                - protocol: ___
+                  port: ___
+      solution: |
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata: {name: allow-frontend-to-backend, namespace: lab18}
+        spec:
+          podSelector: {matchLabels: {app: backend}}
+          policyTypes: ["Ingress"]
+          ingress:
+          - from:
+            - podSelector: {matchLabels: {role: frontend}}
+            ports: [{protocol: TCP, port: 80}]
+    - id: 6
+      phase: "Declarative"
+      type: "action_check"
+      question: "אפשר רק ל-backend לגשת ל-db (פורט 80). frontend לא יכול לגשת ישירות ל-db. שם: allow-backend-to-db."
+      specs: ["NetworkPolicy: allow-backend-to-db", "podSelector: app=db", "from: podSelector app=backend"]
+      validation_script: |
+        kubectl -n lab18 exec deploy/backend -- curl -s -m 3 db | grep -q nginx &&
+        ! kubectl -n lab18 exec frontend -- curl -s -m 3 db >/dev/null
+      hints:
+        - |
+            אותו מבנה, הפעם על db, from backend
+            שלד:
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              podSelector:
+                matchLabels:
+                  app: ___
+              policyTypes:
+              - ___
+              ingress:
+              - from:
+                - podSelector:
+                    matchLabels:
+                      app: ___
+                ports:
+                - protocol: ___
+                  port: ___
+      solution: |
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata: {name: allow-backend-to-db, namespace: lab18}
+        spec:
+          podSelector: {matchLabels: {app: db}}
+          policyTypes: ["Ingress"]
+          ingress:
+          - from:
+            - podSelector: {matchLabels: {app: backend}}
+            ports: [{protocol: TCP, port: 80}]
+    - id: 7
+      phase: "Declarative"
+      type: "action_check"
+      question: "Egress: הגבל את frontend כך שיוכל לצאת רק ל-backend (פורט 80) ול-DNS. שם: frontend-egress. ודא ש-curl backend בשם (לא IP) עדיין עובד."
+      specs:
+        - "NetworkPolicy: frontend-egress, podSelector role=frontend, policyTypes [Egress]"
+        - "egress 1: to podSelector app=backend, port TCP 80"
+        - "egress 2: to namespace kube-system, ports UDP 53 ו-TCP 53"
+      validation_script: |
+        kubectl -n lab18 get netpol frontend-egress -o jsonpath='{.spec.policyTypes}' | grep -q Egress &&
+        kubectl -n lab18 exec frontend -- curl -s -m 5 backend | grep -q nginx &&
+        ! kubectl -n lab18 exec frontend -- curl -sk -m 3 https://kubernetes.default >/dev/null
+      hints:
+        - |
+            Egress = תעבורה יוצאת. בלי DNS השמות לא נפתרים
+            שלד:
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              podSelector:
+                matchLabels:
+                  role: ___
+              policyTypes:
+              - ___
+              egress:
+              - to:
+                - podSelector:
+                    matchLabels:
+                      app: ___
+                ports:
+                - protocol: ___
+                  port: ___
+              - to:
+                - namespaceSelector:
+                    matchLabels:
+                      kubernetes.io/metadata.name: ___
+                ports:
+                - protocol: ___
+                  port: ___
+                - protocol: ___
+                  port: ___
+      learn: "ברגע שיש Egress policy על Pod, גם DNS נחסם. חייבים להתיר יציאה ל-kube-dns (פורט 53 UDP+TCP), אחרת שום שם לא נפתר."
+      solution: |
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata: {name: frontend-egress, namespace: lab18}
+        spec:
+          podSelector: {matchLabels: {role: frontend}}
+          policyTypes: ["Egress"]
+          egress:
+          - to:
+            - podSelector: {matchLabels: {app: backend}}
+            ports: [{protocol: TCP, port: 80}]
+          - to:
+            - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+            ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    - id: 8
+      phase: "Troubleshooting"
+      type: "action_check"
+      question: "מוזרקת תקלה: מישהו הוסיף Policy בשם allow-monitoring שאמורה לאפשר לכל ה-Pods ב-namespace lab18-other לגשת ל-backend, אבל intruder עדיין חסום. מצא ותקן את allow-monitoring."
+      pre_task_commands:
+        - |
+          kubectl apply -f - <<'YAML'
+          apiVersion: networking.k8s.io/v1
+          kind: NetworkPolicy
+          metadata: {name: allow-monitoring, namespace: lab18}
+          spec:
+            podSelector: {matchLabels: {app: backend}}
+            policyTypes: ["Ingress"]
+            ingress:
+            - from:
+              - namespaceSelector: {matchLabels: {name: lab18-other}}
+          YAML
+      validation_script: |
+        kubectl -n lab18-other exec intruder -- curl -s -m 3 backend.lab18 | grep -q nginx &&
+        kubectl -n lab18 exec frontend -- curl -s -m 3 backend | grep -q nginx &&
+        ! kubectl -n lab18-other exec intruder -- curl -s -m 3 db.lab18 >/dev/null
+      hints:
+        - "namespaceSelector בוחר namespaces לפי label. איזה labels יש באמת?"
+      learn: "כל namespace מקבל אוטומטית label בשם kubernetes.io/metadata.name עם השם שלו. --show-labels מציג את ה-labels בטבלה."
+      solution: |
+        kubectl get ns lab18-other --show-labels    # אין label בשם name. יש kubernetes.io/metadata.name
+        kubectl -n lab18 edit networkpolicy allow-monitoring
+        # namespaceSelector.matchLabels:  name: lab18-other  ->  kubernetes.io/metadata.name: lab18-other
+    - id: 9
+      phase: "Troubleshooting"
+      type: "multiple_choice"
+      question: "ב-from יש שני פריטים: '- namespaceSelector: X' ו-'- podSelector: Y' (שני מקפים), לעומת פריט אחד עם שני השדות (מקף אחד). מה ההבדל?"
+      options:
+        - "אין הבדל"
+        - "שני מקפים = OR (כל Pod מ-X, או Pod עם Y ב-namespace הנוכחי). מקף אחד = AND (רק Pods עם Y שנמצאים ב-namespace X)"
+        - "שני מקפים = AND, מקף אחד = OR"
+        - "מקף אחד לא חוקי"
+      correct_answer: "שני מקפים = OR (כל Pod מ-X, או Pod עם Y ב-namespace הנוכחי). מקף אחד = AND (רק Pods עם Y שנמצאים ב-namespace X)"
+      hints:
+        - "כל מקף ברשימת from הוא פריט נפרד"
+      solution: |
+        # from:
+        # - namespaceSelector: {...}     # OR
+        # - podSelector: {...}
+        #
+        # from:
+        # - namespaceSelector: {...}     # AND
+        #   podSelector: {...}
+    - id: 10
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ב-lab18 יש רק Policy אחת, default-deny מסוג Ingress, על כל ה-Pods. ה-Pod בשם backend מנסה לפנות לאתר באינטרנט. מה יקרה?"
+      options:
+        - "הבקשה תיחסם"
+        - "רק ה-DNS ייחסם"
+        - "ה-Pod יופעל מחדש"
+        - "הבקשה תצליח"
+      correct_answer: "הבקשה תצליח"
+      hints:
+        - "הבקשה נכנסת ל-Pod או יוצאת ממנו?"
+      solution: |
+        # Policy מסוג Ingress חוסמת רק תעבורה שנכנסת ל-Pod. יציאה (Egress) נשארת פתוחה, וגם התשובות לבקשות שיצאו חוזרות.
+    - id: 11
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "הוספת ל-frontend Policy מסוג Egress שמתירה רק יציאה ל-backend בפורט 80, ושכחת את ה-DNS. מה יקרה ב-curl http://backend?"
+      options:
+        - "הוא יעבוד"
+        - "הוא ייכשל, כי השם backend לא יתורגם לכתובת"
+        - "הוא יקבל 404"
+        - "הוא יעבוד רק בפעם הראשונה"
+      correct_answer: "הוא ייכשל, כי השם backend לא יתורגם לכתובת"
+      hints:
+        - "מה קורה לפני שהבקשה יוצאת ל-backend?"
+      solution: |
+        # קודם צריך לשאול את ה-DNS (פורט 53), וזה חסום. השגיאה: Could not resolve host.
+    - id: 12
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "על backend חלות שתי Policies: אחת מתירה כניסה מ-role=frontend והשנייה מתירה כניסה מ-role=admin. Pod עם role=admin פונה ל-backend. מה יקרה?"
+      options:
+        - "הבקשה תעבור"
+        - "הבקשה תיחסם, כי היא לא מתאימה לשתי ה-Policies"
+        - "רק ה-Policy הראשונה שנוצרה קובעת"
+        - "שגיאה, אסור שתי Policies על Pod אחד"
+      correct_answer: "הבקשה תעבור"
+      hints:
+        - "איך מתחברות כמה Policies על אותו Pod?"
+      solution: |
+        # Policies מתחברות ב-OR. מספיק שאחת מהן מתירה.
+    - id: 13
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "Policy על backend מתירה כניסה מ-podSelector role=monitoring, בלי namespaceSelector. ב-lab18-other יש Pod עם role=monitoring. הוא פונה ל-backend.lab18. מה יקרה?"
+      options:
+        - "הבקשה תעבור, ה-label מתאים"
+        - "הבקשה תעבור רק לפי IP"
+        - "הבקשה תיחסם, כי ה-Pod ב-namespace אחר"
+        - "הבקשה תעבור ל-Service אחר"
+      correct_answer: "הבקשה תיחסם, כי ה-Pod ב-namespace אחר"
+      hints:
+        - "באיזה namespace podSelector מחפש?"
+      learn: "podSelector בתוך from, כשהוא לבד, בוחר רק Pods מה-namespace של ה-Policy עצמה."
+      solution: |
+        # כדי להתיר Pods מ-namespace אחר צריך להוסיף namespaceSelector.
+  cleanup_commands:
+    - "kubectl delete namespace lab18 lab18-other --wait=false"

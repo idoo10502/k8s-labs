@@ -1,0 +1,273 @@
+# מבוסס על: Benefits of Kubernetes (g8Sf-6EsgZM) + Roadmap 19:32. אין לנאנה סרטון ייעודי על HPA
+lab:
+  title: "Lab 16: Scaling, HPA ו-PodDisruptionBudget"
+  difficulty: "Intermediate"
+  estimated_time_minutes: 50
+  source_videos: ["Benefits of K8s", "Docs: HPA walkthrough"]
+  helpers: |
+    https://youtu.be/g8Sf-6EsgZM   (Nana - Benefits of Kubernetes: Scalability, High Availability)
+    https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale-walkthrough/
+    HPA צריך metrics-server. ההקמה מפעילה אותו: minikube addons enable metrics-server
+    אם kubectl top לא עובד, חכה דקה-שתיים אחרי ההקמה.
+  initial_environment:
+    description: "namespace בשם lab16 עם Deployment בשם web (nginx), ו-Deployment בשם norequests עם HPA שלא עובד. metrics-server מופעל."
+    setup_commands:
+      - "minikube addons enable metrics-server"
+      - "kubectl create namespace lab16"
+      - "kubectl -n lab16 create deployment web --image=nginx:1.25"
+      - "kubectl -n lab16 create deployment norequests --image=registry.k8s.io/hpa-example"
+      - "kubectl -n lab16 autoscale deployment norequests --cpu-percent=50 --min=1 --max=3"
+  tasks:
+    - id: 1
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "איזה רכיב מוסיף Nodes חדשים לקלאסטר כשאין מקום ל-Pods?"
+      options: ["HorizontalPodAutoscaler", "VerticalPodAutoscaler", "Cluster Autoscaler", "ReplicaSet"]
+      correct_answer: "Cluster Autoscaler"
+      hints:
+        - "HPA = יותר Pods, VPA = Pods גדולים יותר. מי מוסיף מכונות?"
+      learn: "שלושה סוגי autoscaling: HPA משנה מספר רפליקות, VPA משנה requests/limits, Cluster Autoscaler (או Karpenter) מוסיף ומוריד Nodes בענן."
+      solution: |
+        # HPA  - משנה מספר רפליקות לפי מדדים (CPU, זיכרון, custom)
+        # VPA  - משנה requests/limits של Pod
+        # Cluster Autoscaler / Karpenter - מוסיף ומוריד Nodes (בעיקר בענן, למשל EKS)
+    - id: 2
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "הרץ kubectl top pods -n lab16. מאיפה מגיעים הנתונים?"
+      options: ["מ-etcd", "מ-metrics-server, שאוסף אותם מה-kubelet בכל Node", "מ-Prometheus", "מ-kube-scheduler"]
+      correct_answer: "מ-metrics-server, שאוסף אותם מה-kubelet בכל Node"
+      hints:
+        - "kubectl top צריך רכיב שאוסף מדדים"
+      learn: "metrics-server אוסף CPU וזיכרון מכל kubelet. בלעדיו אין kubectl top ואין HPA. ב-Minikube: minikube addons enable metrics-server."
+      solution: |
+        kubectl top pods -n lab16
+        kubectl -n kube-system get deploy metrics-server
+        # בלי metrics-server אין kubectl top ואין HPA על CPU/זיכרון
+    - id: 3
+      phase: "Imperative"
+      type: "action_check"
+      question: "הגדל ידנית את web ל-4 רפליקות."
+      specs: ["Deployment: web", "Replicas: 4"]
+      validation_script: |
+        [ "$(kubectl -n lab16 get deploy web -o jsonpath='{.status.readyReplicas}')" = "4" ]
+      hints:
+        - "פקודה אחת לשינוי מספר רפליקות"
+      learn: "kubectl scale deployment NAME --replicas=N משנה את מספר הרפליקות בלי לפתוח עורך. (אפשר גם kubectl edit ולשנות replicas.)"
+      solution: |
+        kubectl -n lab16 scale deployment web --replicas=4
+    - id: 4
+      phase: "Declarative"
+      type: "action_check"
+      question: "כתוב php.yaml עם Deployment בשם php-apache (Image registry.k8s.io/hpa-example) עם requests ו-limits ל-CPU, ו-Service בשם php-apache בפורט 80. החל אותו."
+      specs:
+        - "Deployment: php-apache, image registry.k8s.io/hpa-example, containerPort 80"
+        - "resources.requests.cpu: 200m, resources.limits.cpu: 500m"
+        - "Service: php-apache, port 80"
+      validation_script: |
+        [ "$(kubectl -n lab16 get deploy php-apache -o jsonpath='{.spec.template.spec.containers[0].resources.requests.cpu}')" = "200m" ] &&
+        kubectl -n lab16 rollout status deploy/php-apache --timeout=120s &&
+        kubectl -n lab16 get svc php-apache >/dev/null
+      hints:
+        - |
+            HPA מחשב אחוז CPU ביחס ל-requests, אז חייבים requests
+            שלד:
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              selector:
+                matchLabels:
+                  app: ___
+              template:
+                metadata:
+                  labels:
+                    app: ___
+                spec:
+                  containers:
+                  - name: ___
+                    image: ___
+                    ports:
+                    - containerPort: ___
+                    resources:
+                      requests:
+                        cpu: ___
+                      limits:
+                        cpu: ___
+            ---
+            apiVersion: v1
+            kind: Service
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              selector:
+                app: ___
+              ports:
+              - port: ___
+      learn: "requests = כמה משאבים ה-Pod מבקש (משמש ל-scheduling ולחישוב אחוזים ב-HPA). limits = התקרה. 1000m = ליבה אחת."
+      solution: |
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: php-apache, namespace: lab16}
+        spec:
+          selector: {matchLabels: {app: php-apache}}
+          template:
+            metadata: {labels: {app: php-apache}}
+            spec:
+              containers:
+              - name: php-apache
+                image: registry.k8s.io/hpa-example
+                ports: [{containerPort: 80}]
+                resources:
+                  requests: {cpu: 200m}
+                  limits: {cpu: 500m}
+        ---
+        apiVersion: v1
+        kind: Service
+        metadata: {name: php-apache, namespace: lab16}
+        spec:
+          selector: {app: php-apache}
+          ports: [{port: 80}]
+    - id: 5
+      phase: "Imperative"
+      type: "action_check"
+      question: "צור HPA ל-php-apache: יעד 50% CPU, מינימום 1 ומקסימום 5 רפליקות. חכה עד שבעמודה TARGETS יופיע מספר (ולא unknown)."
+      specs: ["HPA: php-apache", "cpu-percent: 50", "min: 1, max: 5"]
+      validation_script: |
+        [ "$(kubectl -n lab16 get hpa php-apache -o jsonpath='{.spec.maxReplicas}')" = "5" ] &&
+        for i in $(seq 1 12); do
+          v=$(kubectl -n lab16 get hpa php-apache -o jsonpath='{.status.currentMetrics[0].resource.current.averageUtilization}')
+          [ -n "$v" ] && exit 0; sleep 10
+        done; echo "TARGETS still unknown"; exit 1
+      hints:
+        - "יש פקודה מקוצרת ליצירת HPA"
+      learn: "kubectl autoscale deployment NAME --cpu-percent=P --min=N --max=M יוצר HPA. ה-HPA בודק כל 15 שניות את ממוצע ה-CPU ומשנה את replicas לבד."
+      solution: |
+        kubectl -n lab16 autoscale deployment php-apache --cpu-percent=50 --min=1 --max=5
+        kubectl -n lab16 get hpa -w
+    - id: 6
+      phase: "Imperative"
+      type: "action_check"
+      question: "צור עומס: הרץ Pod בשם load שמריץ לולאה אינסופית של wget אל php-apache. חכה שה-HPA יעלה את מספר הרפליקות מעל 1 (עד 4 דקות)."
+      specs: ["Pod: load", "Image: busybox:1.36"]
+      validation_script: |
+        kubectl -n lab16 get pod load >/dev/null &&
+        for i in $(seq 1 24); do
+          r=$(kubectl -n lab16 get hpa php-apache -o jsonpath='{.status.currentReplicas}')
+          [ "${r:-1}" -gt 1 ] && exit 0; sleep 10
+        done; echo "still 1 replica"; exit 1
+      hints:
+        - "Pod שמריץ לולאה אינסופית של בקשות"
+      learn: "kubectl run NAME --image=IMG --restart=Never -- COMMAND יוצר Pod בודד (בלי Deployment). הלולאה while true שולחת בקשות בלי הפסקה."
+      solution: |
+        kubectl -n lab16 run load --image=busybox:1.36 --restart=Never -- /bin/sh -c "while true; do wget -q -O- http://php-apache; done"
+        kubectl -n lab16 get hpa php-apache -w
+    - id: 7
+      phase: "Imperative"
+      type: "multiple_choice"
+      question: "מחק את ה-Pod בשם load. כמה זמן בערך ייקח עד שה-HPA יוריד את הרפליקות חזרה?"
+      options: ["מיד", "כ-5 דקות (stabilization window של scale down)", "שעה", "אף פעם, צריך להוריד ידנית"]
+      correct_answer: "כ-5 דקות (stabilization window של scale down)"
+      hints:
+        - "HPA מוריד לאט בכוונה, כדי לא לקפוץ למעלה ולמטה"
+      solution: |
+        kubectl -n lab16 delete pod load
+        # ברירת המחדל: scaleDown.stabilizationWindowSeconds=300, כדי למנוע "קפיצות" (flapping)
+    - id: 8
+      phase: "Declarative"
+      type: "action_check"
+      question: "כדי ששדרוג Node (drain) לא יוריד את web לגמרי, צור PodDisruptionBudget בשם web-pdb שמבטיח שלפחות 3 Pods של web יישארו זמינים."
+      specs: ["PDB: web-pdb", "minAvailable: 3", "selector: app=web"]
+      validation_script: |
+        [ "$(kubectl -n lab16 get pdb web-pdb -o jsonpath='{.spec.minAvailable}')" = "3" ] &&
+        [ "$(kubectl -n lab16 get pdb web-pdb -o jsonpath='{.status.expectedPods}')" = "4" ]
+      hints:
+        - "PDB מגביל כמה Pods מותר להוריד בבת אחת בזמן תחזוקה"
+      learn: "PodDisruptionBudget מגן מפני הורדה מרצון (kubectl drain, שדרוג Node). הוא לא מגן מקריסה. הפקודה: kubectl create pdb NAME --selector=KEY=VALUE --min-available=N."
+      solution: |
+        kubectl -n lab16 create pdb web-pdb --selector=app=web --min-available=3
+        kubectl -n lab16 get pdb   # ALLOWED DISRUPTIONS = 1
+    - id: 9
+      phase: "Troubleshooting"
+      type: "action_check"
+      question: "ל-HPA בשם norequests העמודה TARGETS תקועה על <unknown>. מצא למה ותקן, בלי למחוק את ה-HPA."
+      validation_script: |
+        for i in $(seq 1 12); do
+          v=$(kubectl -n lab16 get hpa norequests -o jsonpath='{.status.currentMetrics[0].resource.current.averageUtilization}')
+          [ -n "$v" ] && exit 0; sleep 10
+        done; echo "TARGETS still unknown"; exit 1
+      hints:
+        - "describe hpa יגיד למה אין לו נתונים"
+      learn: "אחוז CPU ב-HPA מחושב יחסית ל-resources.requests.cpu של הקונטיינר. בלי requests אין ממה לחשב, וה-HPA מציג <unknown>."
+      solution: |
+        kubectl -n lab16 describe hpa norequests      # failed to get cpu utilization: missing request for cpu
+        kubectl -n lab16 edit deployment norequests   # בקונטיינר הוסף:
+        #   resources:
+        #     requests:
+        #       cpu: 100m
+        #     limits:
+        #       cpu: 300m
+    - id: 10
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ל-HPA יעד של 50% CPU, מינימום 2 ומקסימום 5. עכשיו רצות 2 רפליקות בממוצע של 200%. לכמה רפליקות הוא יגדיל?"
+      options:
+        - "8"
+        - "4"
+        - "5"
+        - "3"
+      correct_answer: "5"
+      hints:
+        - "חשב לפי הנוסחה, ואז בדוק את הגבולות"
+      learn: "החישוב של HPA: רפליקות רצויות = רפליקות נוכחיות x (צריכה ממוצעת / יעד). התוצאה תמיד נשארת בין המינימום למקסימום."
+      solution: |
+        # 2 x (200 / 50) = 8, אבל המקסימום הוא 5.
+    - id: 11
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ל-Deployment יש HPA עם מינימום 3. הרצת kubectl scale deployment web --replicas=1. מה תראה אחרי כדקה?"
+      options:
+        - "3 רפליקות"
+        - "רפליקה אחת"
+        - "0 רפליקות"
+        - "ה-HPA נמחק"
+      correct_answer: "3 רפליקות"
+      hints:
+        - "מי עוד משנה את replicas?"
+      solution: |
+        # ה-HPA מחזיר את המספר לטווח שלו. כשיש HPA, משנים את min ו-max ולא את replicas.
+    - id: 12
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ל-Node היחיד בקלאסטר יש 4 ליבות. יצרת Pod עם requests של cpu: \"8\". מה יקרה?"
+      options:
+        - "הוא ירוץ לאט"
+        - "הוא ייהרג עם OOMKilled"
+        - "הוא יקבל 4 ליבות"
+        - "הוא יישאר ב-Pending"
+      correct_answer: "הוא יישאר ב-Pending"
+      hints:
+        - "מה בודקים לפני שמשבצים Pod על Node?"
+      learn: "ה-scheduler משבץ Pod רק על Node שיש בו מספיק CPU וזיכרון פנויים כדי לכסות את ה-requests שלו."
+      solution: |
+        # אף Node לא יכול להבטיח 8 ליבות, ולכן אין איפה לשבץ אותו. ב-describe תראה Insufficient cpu.
+    - id: 13
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ל-web יש 3 רפליקות, כולן על אותו Node, ו-PodDisruptionBudget עם min-available=3. מנהל המערכת מריץ kubectl drain על ה-Node. מה יקרה?"
+      options:
+        - "שלושת ה-Pods יפונו יחד"
+        - "ה-drain ייתקע ולא יפנה את ה-Pods של web"
+        - "ה-PDB יימחק"
+        - "ה-Pods יפונו אחד אחרי השני"
+      correct_answer: "ה-drain ייתקע ולא יפנה את ה-Pods של web"
+      hints:
+        - "כמה Pods מותר לפנות בלי לרדת מתחת ל-3?"
+      learn: "kubectl drain מרוקן Node לפני תחזוקה: הוא מפנה את ה-Pods ממנו, ומכבד PodDisruptionBudget."
+      solution: |
+        # 3 פחות 3 = 0, אז אסור לפנות אף Pod. לכן קובעים min-available קטן ממספר הרפליקות.
+  cleanup_commands:
+    - "kubectl delete namespace lab16 --wait=false"

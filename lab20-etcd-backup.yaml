@@ -1,0 +1,212 @@
+# מבוסס על: Kubernetes Architecture (umXEmn3cMWY), Kasten K10 Data Protection (01qcYSck1c4). אין לנאנה סרטון ייעודי על גיבוי etcd
+lab:
+  title: "Lab 20: etcd - מה שמור בו, גיבוי (snapshot) ותרגיל שחזור"
+  difficulty: "Advanced"
+  estimated_time_minutes: 50
+  source_videos: ["K8s Architecture", "Kasten K10", "Docs: etcd backup"]
+  helpers: |
+    https://youtu.be/umXEmn3cMWY   (Nana - Architecture: etcd = המוח של הקלאסטר)
+    https://youtu.be/01qcYSck1c4   (Nana - Kasten K10: גיבוי ברמת אפליקציה)
+    https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/#backing-up-an-etcd-cluster
+    ב-Minikube, etcd רץ כ-Pod בשם etcd-minikube ב-kube-system, וב-Image שלו יש etcdctl ו-etcdutl (אין shell).
+    קיצור נוח (הדבק בטרמינל):
+      E="kubectl -n kube-system exec etcd-minikube -- etcdctl --endpoints=https://127.0.0.1:2379 --cacert=/var/lib/minikube/certs/etcd/ca.crt --cert=/var/lib/minikube/certs/etcd/server.crt --key=/var/lib/minikube/certs/etcd/server.key"
+      $E member list
+  initial_environment:
+    description: "namespace בשם lab20 עם Deployment בשם important ו-Secret בשם db-pass. etcd של Minikube זמין לקריאה דרך kubectl exec."
+    setup_commands:
+      - "kubectl create namespace lab20"
+      - "kubectl -n lab20 create deployment important --image=nginx:1.25 --replicas=2"
+      - "kubectl -n lab20 create secret generic db-pass --from-literal=password=SuperSecret123"
+      - "kubectl -n kube-system get pod etcd-minikube"
+  tasks:
+    - id: 1
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "מה שמור ב-etcd?"
+      options:
+        - "הלוגים של כל ה-Pods"
+        - "כל המצב של הקלאסטר: כל אובייקט (Deployments, Secrets, ConfigMaps...) והסטטוס שלו"
+        - "ה-Images של הקונטיינרים"
+        - "הנתונים שהאפליקציות כותבות ל-Volumes"
+      correct_answer: "כל המצב של הקלאסטר: כל אובייקט (Deployments, Secrets, ConfigMaps...) והסטטוס שלו"
+      hints:
+        - "etcd = המוח של הקלאסטר"
+      video: {id: "umXEmn3cMWY", t: 532}
+      solution: |
+        # etcd = key-value store. כל kubectl apply בסוף נשמר כמפתח תחת /registry/...
+    - id: 2
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "איזה רכיב מדבר ישירות עם etcd?"
+      options: ["kubelet", "kube-scheduler", "רק kube-apiserver", "כל הרכיבים"]
+      correct_answer: "רק kube-apiserver"
+      hints:
+        - "רק רכיב אחד מדבר עם etcd, וכל השאר מדברים איתו"
+      video: {id: "umXEmn3cMWY", t: 296}
+      solution: |
+        kubectl -n kube-system get pod kube-apiserver-minikube -o yaml   # חפש: --etcd-servers
+        # scheduler, controller-manager ו-kubelet מדברים רק עם ה-API server
+    - id: 3
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "הגדר את הקיצור E מהעזרים והרץ: $E get /registry/secrets/lab20/db-pass . האם הסיסמה SuperSecret123 מופיעה כטקסט קריא?"
+      options:
+        - "לא, etcd מצפין הכל אוטומטית"
+        - "כן. בלי Encryption at Rest, Secrets נשמרים ב-etcd בלי הצפנה, ולכן גיבוי של etcd הוא מידע רגיש"
+        - "לא, רואים רק base64"
+        - "המפתח לא קיים"
+      correct_answer: "כן. בלי Encryption at Rest, Secrets נשמרים ב-etcd בלי הצפנה, ולכן גיבוי של etcd הוא מידע רגיש"
+      hints:
+        - "Secrets ב-etcd הם בלי הצפנה כברירת מחדל"
+      learn: "Encryption at Rest לא מופעל כברירת מחדל. לכן מי שיש לו גישה ל-etcd או לגיבוי שלו רואה את כל ה-Secrets."
+      solution: |
+        $E get /registry/secrets/lab20/db-pass
+        $E get /registry/deployments/lab20 --prefix --keys-only
+        # פתרון: EncryptionConfiguration ב-kube-apiserver (--encryption-provider-config), או KMS בענן
+    - id: 4
+      phase: "Imperative"
+      type: "action_check"
+      question: "צור snapshot של etcd לקובץ /var/lib/minikube/etcd/backup.db (התיקייה הזו נשמרת על ה-Node)."
+      specs: ["etcdctl snapshot save", "path: /var/lib/minikube/etcd/backup.db"]
+      validation_script: |
+        kubectl -n kube-system exec etcd-minikube -- etcdutl snapshot status /var/lib/minikube/etcd/backup.db -w table
+      hints:
+        - "etcdctl יודע לשמור snapshot"
+      learn: "etcdctl snapshot save = גיבוי של כל מצב הקלאסטר לקובץ אחד. etcdutl snapshot status/restore = בדיקה ושחזור."
+      solution: |
+        $E snapshot save /var/lib/minikube/etcd/backup.db
+        kubectl -n kube-system exec etcd-minikube -- etcdutl snapshot status /var/lib/minikube/etcd/backup.db -w table
+    - id: 5
+      phase: "Imperative"
+      type: "action_check"
+      question: "העתק את הגיבוי מה-Node למחשב שלך, לקובץ backup.db בתיקיית workspace (גיבוי שנשאר רק על אותו שרת לא שווה הרבה)."
+      specs: ["file: ./backup.db (בתיקיית הטרמינל)"]
+      validation_script: |
+        [ -f backup.db ] && [ "$(wc -c < backup.db)" -gt 100000 ]
+      hints:
+        - "minikube cp מעתיק בין ה-Node למחשב"
+      learn: "minikube cp מעתיק קבצים בין המחשב שלך ל-Node של Minikube (כמו scp). minikube ssh -- CMD מריץ פקודה על ה-Node."
+      solution: |
+        minikube ssh -- sudo chmod 644 /var/lib/minikube/etcd/backup.db
+        minikube cp minikube:/var/lib/minikube/etcd/backup.db ./backup.db
+        ls -la backup.db
+    - id: 6
+      phase: "Imperative"
+      type: "multiple_choice"
+      question: "אחרי הגיבוי, מישהו מוחק בטעות את ה-Deployment בשם important. האם snapshot של etcd יכול להחזיר אותו? והאם הוא היה מחזיר גם נתונים שהיו בתוך PersistentVolume?"
+      options:
+        - "כן לשניהם"
+        - "ה-Deployment כן (הוא אובייקט ב-etcd). נתונים בתוך PV לא, כי הם נמצאים בדיסק עצמו ולא ב-etcd"
+        - "לא לשניהם"
+        - "רק נתונים מה-PV"
+      correct_answer: "ה-Deployment כן (הוא אובייקט ב-etcd). נתונים בתוך PV לא, כי הם נמצאים בדיסק עצמו ולא ב-etcd"
+      hints:
+        - "מה נשמר ב-etcd ומה נשמר בדיסק של ה-Volume?"
+      video: {id: "umXEmn3cMWY", t: 166}
+      solution: |
+        # etcd = הגדרות ומצב. נתוני אפליקציה ב-Volumes דורשים גיבוי נפרד (Velero, Kasten K10, snapshots של הדיסק בענן)
+    - id: 7
+      phase: "Declarative"
+      type: "action_check"
+      question: "תרגיל שחזור: חלץ את ה-snapshot לתיקיית נתונים חדשה /var/lib/minikube/etcd/restore-test עם etcdutl. (בקלאסטר אמיתי מפנים אחר כך את etcd לתיקייה הזו. כאן רק מוודאים שהגיבוי תקין ואפשר לשחזר ממנו.)"
+      specs: ["etcdutl snapshot restore", "--data-dir /var/lib/minikube/etcd/restore-test"]
+      validation_script: |
+        minikube ssh -- sudo test -d /var/lib/minikube/etcd/restore-test/member/snap
+      hints:
+        - "etcdutl snapshot restore יוצר תיקיית נתונים חדשה"
+      learn: "etcdutl snapshot restore פורס את קובץ הגיבוי לתיקיית נתונים חדשה (--data-dir). בקלאסטר אמיתי מפנים את etcd לתיקייה הזו."
+      solution: |
+        kubectl -n kube-system exec etcd-minikube -- etcdutl snapshot restore /var/lib/minikube/etcd/backup.db --data-dir /var/lib/minikube/etcd/restore-test
+        minikube ssh -- sudo ls -R /var/lib/minikube/etcd/restore-test | head
+    - id: 8
+      phase: "Troubleshooting"
+      type: "multiple_choice"
+      question: "בקלאסטר kubeadm אמיתי (self-managed), מה הסדר הנכון לשחזור etcd?"
+      options:
+        - "kubectl apply -f backup.db"
+        - "לעצור את kube-apiserver (להוציא את ה-manifest מ-/etc/kubernetes/manifests), לשחזר snapshot לתיקייה חדשה, לעדכן את ה-hostPath של etcd לתיקייה החדשה, להחזיר את ה-apiserver"
+        - "למחוק את ה-Pod של etcd וליצור חדש"
+        - "להריץ etcdctl snapshot save שוב"
+      correct_answer: "לעצור את kube-apiserver (להוציא את ה-manifest מ-/etc/kubernetes/manifests), לשחזר snapshot לתיקייה חדשה, לעדכן את ה-hostPath של etcd לתיקייה החדשה, להחזיר את ה-apiserver"
+      hints:
+        - "ב-kubeadm רכיבי ה-Control Plane הם Static Pods מקבצים ב-/etc/kubernetes/manifests"
+      learn: "Static Pod = Pod שה-kubelet מריץ ישירות מקובץ בתיקיית manifests. מוציאים קובץ מהתיקייה = ה-Pod נעצר."
+      solution: |
+        # 1. mv /etc/kubernetes/manifests/kube-apiserver.yaml /tmp/
+        # 2. etcdutl snapshot restore backup.db --data-dir /var/lib/etcd-restored
+        # 3. vim /etc/kubernetes/manifests/etcd.yaml  -> hostPath: /var/lib/etcd-restored
+        # 4. mv /tmp/kube-apiserver.yaml /etc/kubernetes/manifests/
+        # זה נושא מרכזי במבחן CKA
+    - id: 9
+      phase: "Troubleshooting"
+      type: "multiple_choice"
+      question: "ב-EKS, AKS או GKE, מי אחראי לגבות את etcd?"
+      options: ["אתה, עם etcdctl", "ספק הענן. אין לך גישה ל-etcd בכלל. אתה אחראי לגבות את האפליקציות והנתונים שלך (למשל Velero)", "אף אחד", "kubelet"]
+      correct_answer: "ספק הענן. אין לך גישה ל-etcd בכלל. אתה אחראי לגבות את האפליקציות והנתונים שלך (למשל Velero)"
+      hints:
+        - "ב-Managed אין לך גישה ל-Control Plane"
+      solution: |
+        # Managed = ה-Control Plane (כולל etcd) מנוהל ומגובה ע"י הספק
+        # GitOps (Lab 23) הוא גם סוג של גיבוי: כל ההגדרות נמצאות ב-Git
+    - id: 10
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ב-10:00 לקחת snapshot של etcd. ב-10:30 יצרת Deployment בשם blog. ב-11:00 שחזרת את ה-snapshot. מה יהיה עם blog?"
+      options:
+        - "ימשיך לרוץ כרגיל"
+        - "יופיע ב-Pending"
+        - "לא יהיה קיים בקלאסטר"
+        - "יחזור עם 0 רפליקות"
+      correct_answer: "לא יהיה קיים בקלאסטר"
+      hints:
+        - "מה היה כתוב ב-etcd ב-10:00?"
+      solution: |
+        # השחזור מחזיר את הקלאסטר למצב של 10:00, ואז blog עוד לא היה. לכן מגבים לעתים קרובות.
+    - id: 11
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ה-kube-scheduler נפל, ויצרת Deployment חדש עם 2 רפליקות. מה תראה ב-kubectl get pods?"
+      options:
+        - "2 Pods ב-Pending"
+        - "2 Pods ב-Running"
+        - "No resources found"
+        - "2 Pods ב-CrashLoopBackOff"
+      correct_answer: "2 Pods ב-Pending"
+      hints:
+        - "מי מחליט על איזה Node ירוץ ה-Pod?"
+      solution: |
+        # ה-Pods נרשמים ב-etcd, אבל אף אחד לא בוחר להם Node. כשה-scheduler חוזר, הם משובצים ועולים.
+    - id: 12
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ה-kube-apiserver נפל בקלאסטר שכבר רצים בו אתרים. מה יקרה?"
+      options:
+        - "כל ה-Pods ייעצרו מיד"
+        - "etcd יימחק"
+        - "ה-Pods יעברו ל-Node אחר"
+        - "kubectl יפסיק לעבוד, אבל ה-Pods הקיימים ימשיכו לרוץ"
+      correct_answer: "kubectl יפסיק לעבוד, אבל ה-Pods הקיימים ימשיכו לרוץ"
+      hints:
+        - "מי מריץ בפועל את הקונטיינרים על ה-Node?"
+      learn: "ה-apiserver הוא שער הניהול של הקלאסטר. את הקונטיינרים עצמם מריצים ה-kubelet וה-container runtime שעל כל Node."
+      solution: |
+        # הקונטיינרים כבר רצים על ה-Node. אבל אי אפשר לשנות כלום, ו-Pod שנמחק או Node שנפל לא יוחלפו עד שה-API יחזור.
+    - id: 13
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "בקלאסטר יש 3 שרתי etcd, ואחד מהם נפל. מה יקרה לקלאסטר?"
+      options:
+        - "ייעצר עד שהשרת יחזור"
+        - "ימשיך לעבוד כרגיל"
+        - "יעבור למצב קריאה בלבד"
+        - "יאבד שליש מהנתונים"
+      correct_answer: "ימשיך לעבוד כרגיל"
+      hints:
+        - "כמה הם רוב מתוך 3?"
+      learn: "etcd שומר עותק מלא בכל שרת, וצריך רוב (quorum) של השרתים כדי לאשר שינוי. לכן מריצים מספר אי-זוגי, למשל 3 או 5."
+      solution: |
+        # 2 מתוך 3 הם רוב, ולכל שרת יש עותק מלא של הנתונים. אם ייפול עוד אחד, לא יהיה רוב והקלאסטר לא יקבל שינויים.
+  cleanup_commands:
+    - "kubectl delete namespace lab20 --wait=false"
+    - "minikube ssh -- sudo rm -rf /var/lib/minikube/etcd/restore-test /var/lib/minikube/etcd/backup.db"

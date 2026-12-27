@@ -1,0 +1,147 @@
+# מסלול הלימוד המלא: כל שלב = סרטונים ואז מעבדה. האתר קורא את הקובץ הזה.
+# video: id של YouTube, start: שנייה להתחלה (לא חובה), optional: צפייה חוזרת/העשרה
+title: "מסלול Kubernetes מלא - TechWorld with Nana"
+parts:
+  - name: "חלק 1: יסודות"
+    modules:
+      - title: "מה זה Kubernetes ואיך הוא בנוי"
+        about: "תיאוריה בלבד. השאלות על הסרטונים האלה משולבות במעבדות הבאות."
+        videos:
+          - {id: VnvRFRk_51k, title: "What is Kubernetes", min: 14}
+          - {id: Krpb44XR0bk, title: "Kubernetes Components: Pods, Services, Secrets, ConfigMap", min: 18}
+          - {id: umXEmn3cMWY, title: "Kubernetes Architecture", min: 13}
+          - {id: g8Sf-6EsgZM, title: "Benefits of Kubernetes: Scalability, HA, DR", min: 9}
+  - name: "חלק 2: עבודה פרקטית"
+    modules:
+      - title: "Minikube ו-kubectl"
+        videos:
+          - {id: E2pP1MOfo3g, title: "Minikube and Kubectl explained", min: 12}
+          - {id: azuwXALfyRg, title: "Kubectl Basic Commands", min: 18}
+        lab: lab01-minikube-kubectl.yaml
+      - title: "קובצי YAML"
+        videos:
+          - {id: qmDzcu5uY1I, title: "Kubernetes YAML File Explained", min: 15}
+        lab: lab02-yaml-deployment-service.yaml
+      - title: "אפליקציה מלאה"
+        videos:
+          - {id: EQNO_kM96Mo, title: "Complete Application Deployment", min: 30}
+        lab: lab03-mongodb-mongo-express.yaml
+      - title: "סוגי Services"
+        videos:
+          - {id: T4Z7visMM4E, title: "Kubernetes Services explained", min: 24}
+        lab: lab04-services.yaml
+      - title: "Namespaces"
+        videos:
+          - {id: K3jNo4z5Jx8, title: "Kubernetes Namespaces Explained", min: 16}
+        lab: lab05-namespaces.yaml
+      - title: "Ingress"
+        videos:
+          - {id: 80Ew_fsV4rM, title: "Kubernetes Ingress Tutorial", min: 23}
+        lab: lab06-ingress.yaml
+      - title: "Volumes"
+        videos:
+          - {id: 0swOh5C3OVM, title: "Kubernetes Volumes: PV, PVC, StorageClass", min: 21}
+        lab: lab07-volumes-pv-pvc.yaml
+      - title: "ConfigMap ו-Secret כ-Volumes"
+        videos:
+          - {id: FAnQTgr04mU, title: "ConfigMap and Secret as Kubernetes Volumes", min: 17}
+        lab: lab08-configmap-secret-volumes.yaml
+      - title: "כמה קונטיינרים ב-Pod"
+        videos:
+          - {id: 5cNrTU6o3Fw, title: "Pods and Containers - Kubernetes Networking", min: 14}
+        lab: lab09-multi-container-pods.yaml
+      - title: "Helm"
+        videos:
+          - {id: -ykwb1d0DXU, title: "What is Helm", min: 14}
+          - {id: JGtJj_nAA2s, title: "Application Deployment using Helm (LKE)", min: 31}
+        lab: lab10-helm.yaml
+      - title: "StatefulSet"
+        videos:
+          - {id: pPQKAR1pA9U, title: "Kubernetes StatefulSet explained", min: 16}
+        lab: lab11-statefulset.yaml
+      - title: "ניטור עם Prometheus"
+        videos:
+          - {id: QoDqxm7ybLc, title: "Prometheus Operator with Helm (Part 1)", min: 26}
+          - {id: mLPg49b33sA, title: "Prometheus Exporter (Part 2)", min: 23}
+        lab: lab12-prometheus-monitoring.yaml
+      - title: "אבטחה"
+        videos:
+          - {id: oBf5lrmquYI, title: "Kubernetes Security Best Practices", min: 30}
+        lab: lab13-security.yaml
+      - title: "Registry פרטי"
+        videos:
+          - {id: asIS4KIs40M, title: "Pull Image from Private Docker Registry", min: 22}
+        lab: lab14-private-registry.yaml
+      - title: "סיכום חלק 2"
+        about: "מעבדה מעורבת על כל חלק 2, בלי סרטונים חדשים. מומלץ לנסות במצב מבחן 🎓."
+        lab: lab26-summary-part2.yaml
+  - name: "חלק 3: מסלול מפתח"
+    modules:
+      - title: "Probes"
+        about: "ל-Nana אין סרטון ייעודי. צפה בחלק של מסלול המפתח ב-Roadmap, והמעבדה מבוססת על התיעוד הרשמי."
+        videos:
+          - {id: S8eX0MxfnB4, title: "Kubernetes Roadmap - מסלול המפתח", min: 4, start: 1172}
+        docs: "https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/"
+        lab: lab15-probes.yaml
+      - title: "Scaling ו-HPA"
+        about: "ל-Nana אין סרטון ייעודי על HPA. המעבדה מבוססת על התיעוד הרשמי."
+        docs: "https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale-walkthrough/"
+        lab: lab16-scaling-hpa.yaml
+      - title: "אסטרטגיות פריסה"
+        about: "Rolling, Blue-Green ו-Canary. אין סרטון ייעודי, המעבדה מסבירה כל שלב."
+        docs: "https://kubernetes.io/docs/concepts/workloads/controllers/deployment/"
+        lab: lab17-deployment-strategies.yaml
+      - title: "סיכום חלק 3"
+        about: "מעבדה מעורבת על Probes, Scaling ואסטרטגיות פריסה."
+        lab: lab27-summary-part3.yaml
+  - name: "חלק 4: מסלול אדמין"
+    modules:
+      - title: "DNS ו-Network Policies"
+        about: "לפני המעבדה: minikube delete && minikube start --cni=calico"
+        videos:
+          - {id: w0SQGCt-6Ro, title: "Networking Concepts Every DevOps Engineer Must Know", min: 39}
+        lab: lab18-dns-network-policies.yaml
+      - title: "RBAC, Service Accounts ו-kubeconfig"
+        about: "צפית ב-Security Best Practices בחלק 2. כדאי לחזור על החלק של RBAC."
+        docs: "https://kubernetes.io/docs/reference/access-authn-authz/rbac/"
+        lab: lab19-rbac-serviceaccounts-kubeconfig.yaml
+      - title: "גיבוי etcd"
+        videos:
+          - {id: 01qcYSck1c4, title: "Kasten K10 - Kubernetes Data Protection", optional: true}
+        docs: "https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/"
+        lab: lab20-etcd-backup.yaml
+      - title: "Operators"
+        videos:
+          - {id: ha3LjlD6g7g, title: "Kubernetes Operator simply explained", min: 10}
+        lab: lab21-operators-crds.yaml
+      - title: "Prometheus ו-Grafana לעומק"
+        about: "לפני המעבדה: נקה את Lab 12 (helm uninstall monitoring -n lab12-monitoring)"
+        videos:
+          - {id: h4Sl21AKiDg, title: "How Prometheus Monitoring works", min: 22}
+        lab: lab22-prometheus-grafana.yaml
+      - title: "סיכום חלק 4"
+        about: "מעבדה מעורבת על רשת, הרשאות ו-CRD. צריך Minikube עם Calico (כמו ב-Lab 18)."
+        lab: lab28-summary-part4.yaml
+  - name: "חלק 5: אספקה ופלטפורמה"
+    modules:
+      - title: "CI/CD ו-GitOps עם ArgoCD"
+        videos:
+          - {id: AknbizcLq4w, title: "CI/CD Explained", min: 21}
+          - {id: f5EpcWp0THw, title: "What is GitOps", min: 12}
+          - {id: MeU5_k9ssrs, title: "ArgoCD Tutorial for Beginners", min: 48}
+        lab: lab23-gitops-argocd.yaml
+      - title: "Service Mesh עם Istio"
+        about: "לפני המעבדה: minikube start --cpus=4 --memory=8g"
+        videos:
+          - {id: 16fgzklcF7Y, title: "Istio & Service Mesh explained", min: 16}
+          - {id: voAyroDb6xk, title: "Istio Setup in Kubernetes", min: 27}
+        lab: lab24-istio-service-mesh.yaml
+      - title: "Managed מול Self-Managed"
+        videos:
+          - {id: k-V3_zxRasM, title: "Managed Kubernetes Cluster explained", min: 19}
+          - {id: AYAh6YDXuho, title: "Containers on AWS: ECS, EKS, Fargate, ECR", min: 25}
+          - {id: p6xDCz00TxU, title: "AWS EKS - Create cluster the easy way", min: 16}
+        lab: lab25-managed-vs-self-managed.yaml
+      - title: "סיכום חלק 5"
+        about: "מעבדה קלה של החלטות ארכיטקטורה ו-contexts. לא צריך ArgoCD או Istio."
+        lab: lab29-summary-part5.yaml

@@ -1,0 +1,340 @@
+# מבוסס על: מסלול המפתח ב-Kubernetes Roadmap (S8eX0MxfnB4, 19:32). אין לנאנה סרטון ייעודי על Probes, ראה README-advanced.md
+lab:
+  title: "Lab 15: Liveness, Readiness ו-Startup Probes"
+  difficulty: "Intermediate"
+  estimated_time_minutes: 45
+  source_videos: ["Roadmap 19:32", "Docs: Probes"]
+  helpers: |
+    https://youtu.be/S8eX0MxfnB4?t=1172   (Nana - Roadmap, מסלול מפתח)
+    https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/
+  initial_environment:
+    description: "namespace בשם lab15 עם שלושה Deployments בעייתיים: worker (נופל כל חצי דקה), api (לא מקבל תעבורה) ו-legacy (אפליקציה שעולה לאט ונהרגת לפני שהיא מספיקה לעלות)."
+    setup_commands:
+      - "kubectl create namespace lab15"
+      - |
+        kubectl apply -n lab15 -f - <<'YAML'
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: worker}
+        spec:
+          replicas: 1
+          selector: {matchLabels: {app: worker}}
+          template:
+            metadata: {labels: {app: worker}}
+            spec:
+              containers:
+              - name: worker
+                image: busybox:1.36
+                command: ["sh", "-c", "touch /tmp/healthy; sleep 30; rm -f /tmp/healthy; sleep 3600"]
+                livenessProbe:
+                  exec: {command: ["cat", "/tmp/healthy"]}
+                  initialDelaySeconds: 5
+                  periodSeconds: 5
+        ---
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: api}
+        spec:
+          replicas: 1
+          selector: {matchLabels: {app: api}}
+          template:
+            metadata: {labels: {app: api}}
+            spec:
+              containers:
+              - name: api
+                image: hashicorp/http-echo:1.0
+                args: ["-text=hello from api"]
+                ports: [{containerPort: 5678}]
+                readinessProbe:
+                  httpGet: {path: /, port: 8080}
+                  periodSeconds: 5
+        ---
+        apiVersion: v1
+        kind: Service
+        metadata: {name: api}
+        spec:
+          selector: {app: api}
+          ports: [{port: 80, targetPort: 5678}]
+        ---
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: legacy}
+        spec:
+          replicas: 1
+          selector: {matchLabels: {app: legacy}}
+          template:
+            metadata: {labels: {app: legacy}}
+            spec:
+              containers:
+              - name: legacy
+                image: busybox:1.36
+                command: ["sh", "-c", "echo booting...; sleep 45; touch /tmp/started; echo started; sleep 36000"]
+                livenessProbe:
+                  exec: {command: ["cat", "/tmp/started"]}
+                  initialDelaySeconds: 5
+                  periodSeconds: 5
+                  failureThreshold: 3
+        YAML
+      - "kubectl -n lab15 run client --image=curlimages/curl:8.10.1 --command -- sleep 36000"
+  tasks:
+    - id: 1
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "מה ההבדל בין Liveness Probe ל-Readiness Probe?"
+      options:
+        - "אין הבדל, שני השמות מתארים אותה בדיקה"
+        - "Liveness נכשל: הקונטיינר מופעל מחדש. Readiness נכשל: ה-Pod מוצא מה-Service ולא מקבל תעבורה"
+        - "Liveness נכשל: ה-Pod מוצא מה-Service. Readiness נכשל: הקונטיינר מופעל מחדש"
+        - "שניהם מוחקים את ה-Pod ויוצרים Pod חדש ב-Node אחר"
+      correct_answer: "Liveness נכשל: הקונטיינר מופעל מחדש. Readiness נכשל: ה-Pod מוצא מה-Service ולא מקבל תעבורה"
+      hints:
+        - "לכל Probe יש תוצאה אחרת כשהוא נכשל"
+      learn: "Probe = בדיקה שה-kubelet מריץ כל כמה שניות על הקונטיינר. Liveness נכשל: restart לקונטיינר. Readiness נכשל: ה-Pod יוצא מה-Endpoints של ה-Service (בלי restart). Startup: דוחה את ה-Liveness עד שהאפליקציה עלתה. סוגים: httpGet, tcpSocket, exec."
+      solution: |
+        # liveness  = "האם התהליך חי?"  כישלון -> kubelet עושה restart לקונטיינר
+        # readiness = "האם מוכן לקבל בקשות?" כישלון -> ה-Pod יוצא מה-Endpoints של ה-Service (בלי restart)
+    - id: 2
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "חכה דקה. למה העמודה RESTARTS של ה-Pod של worker עולה כל הזמן?"
+      options:
+        - "ה-Image לא קיים"
+        - "חסר זיכרון (OOMKilled)"
+        - "ה-Liveness Probe נכשל כי הקובץ /tmp/healthy נמחק, ולכן kubelet מפעיל את הקונטיינר מחדש"
+        - "ה-Readiness Probe נכשל"
+      correct_answer: "ה-Liveness Probe נכשל כי הקובץ /tmp/healthy נמחק, ולכן kubelet מפעיל את הקונטיינר מחדש"
+      hints:
+        - "RESTARTS עולה = kubelet מאתחל את הקונטיינר. מי מחליט על זה?"
+      solution: |
+        kubectl -n lab15 get pods -l app=worker
+        kubectl -n lab15 describe pod -l app=worker | tail -15   # Liveness probe failed: cat: can't open '/tmp/healthy'
+    - id: 3
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ה-Pod של api ב-Running אבל READY הוא 0/1. מה המשמעות לגבי ה-Service בשם api?"
+      options:
+        - "ה-Service מפנה תעבורה כרגיל"
+        - "ל-Service אין Endpoints, ולכן בקשות אליו לא מגיעות לאף Pod"
+        - "ה-Service נמחק אוטומטית"
+        - "ה-Service מפנה רק חצי מהבקשות"
+      correct_answer: "ל-Service אין Endpoints, ולכן בקשות אליו לא מגיעות לאף Pod"
+      hints:
+        - "READY 0/1 = ה-Readiness נכשל"
+      solution: |
+        kubectl -n lab15 get endpoints api      # ENDPOINTS ריק
+        kubectl -n lab15 exec client -- curl -s -m 3 api   # נכשל
+    - id: 4
+      phase: "Declarative"
+      type: "action_check"
+      question: "כתוב web.yaml עם Deployment בשם web (2 רפליקות, nginx:1.25) שיש לו גם Readiness וגם Liveness Probe מסוג httpGet על הנתיב / בפורט 80, וגם Service בשם web. החל אותו."
+      specs:
+        - "Deployment: web, replicas 2, image nginx:1.25, container name: nginx"
+        - "readinessProbe: httpGet / port 80, periodSeconds 5"
+        - "livenessProbe: httpGet / port 80, initialDelaySeconds 10, periodSeconds 10"
+        - "Service: web, port 80"
+      validation_script: |
+        d=$(kubectl -n lab15 get deploy web -o jsonpath='{.spec.template.spec.containers[0].readinessProbe.httpGet.port}{"|"}{.spec.template.spec.containers[0].livenessProbe.httpGet.port}')
+        [ "$d" = "80|80" ] &&
+        kubectl -n lab15 rollout status deploy/web --timeout=90s &&
+        [ "$(kubectl -n lab15 get endpoints web -o jsonpath='{.subsets[0].addresses[*].ip}' | wc -w)" -eq 2 ]
+      hints:
+        - |
+            ה-Probes נכתבים בתוך הקונטיינר, באותה רמה כמו image ו-ports
+            שלד:
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              replicas: ___
+              selector:
+                matchLabels:
+                  app: ___
+              template:
+                metadata:
+                  labels:
+                    app: ___
+                spec:
+                  containers:
+                  - name: ___
+                    image: ___
+                    ports:
+                    - containerPort: ___
+                    readinessProbe:
+                      httpGet:
+                        path: ___
+                        port: ___
+                      periodSeconds: ___
+                    livenessProbe:
+                      httpGet:
+                        path: ___
+                        port: ___
+                      initialDelaySeconds: ___
+                      periodSeconds: ___
+            ---
+            apiVersion: v1
+            kind: Service
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              selector:
+                app: ___
+              ports:
+              - port: ___
+                targetPort: ___
+      solution: |
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: web, namespace: lab15}
+        spec:
+          replicas: 2
+          selector: {matchLabels: {app: web}}
+          template:
+            metadata: {labels: {app: web}}
+            spec:
+              containers:
+              - name: nginx
+                image: nginx:1.25
+                ports: [{containerPort: 80}]
+                readinessProbe:
+                  httpGet: {path: /, port: 80}
+                  periodSeconds: 5
+                livenessProbe:
+                  httpGet: {path: /, port: 80}
+                  initialDelaySeconds: 10
+                  periodSeconds: 10
+        ---
+        apiVersion: v1
+        kind: Service
+        metadata: {name: web, namespace: lab15}
+        spec:
+          selector: {app: web}
+          ports: [{port: 80, targetPort: 80}]
+        # kubectl apply -f web.yaml
+    - id: 5
+      phase: "Declarative"
+      type: "multiple_choice"
+      question: "מוזרקת תקלה: נמחק קובץ index.html בתוך אחד מ-Pods של web, ולכן nginx מחזיר 403. חכה 30 שניות והרץ kubectl -n lab15 get pods -l app=web. מה קרה?"
+      pre_task_commands:
+        - "kubectl -n lab15 exec $(kubectl -n lab15 get pod -l app=web -o name | head -1) -- rm /usr/share/nginx/html/index.html"
+      options:
+        - "ה-Pod נמחק ולא חזר"
+        - "ה-Liveness נכשל, הקונטיינר הופעל מחדש (RESTARTS=1) ועלה עם הקובץ המקורי מה-Image"
+        - "שום דבר לא קרה, Kubernetes לא בודק קודים של HTTP"
+        - "כל ה-Deployment הופעל מחדש"
+      correct_answer: "ה-Liveness נכשל, הקונטיינר הופעל מחדש (RESTARTS=1) ועלה עם הקובץ המקורי מה-Image"
+      hints:
+        - "httpGet מצליח רק בקוד 200-399. 403 זה כישלון"
+      solution: |
+        kubectl -n lab15 get pods -l app=web        # RESTARTS עלה ל-1 באחד ה-Pods
+        kubectl -n lab15 describe pod <web-pod>      # Events: Liveness probe failed ... will be restarted
+        # זה ה-Self Healing: הקובץ חוזר כי הקונטיינר נוצר מחדש מה-Image
+    - id: 6
+      phase: "Troubleshooting"
+      type: "action_check"
+      question: "תקן את ה-Deployment בשם api כך שה-Pod יהיה Ready ו-curl מ-Pod בשם client אל ה-Service api יחזיר תשובה."
+      validation_script: |
+        kubectl -n lab15 rollout status deploy/api --timeout=60s &&
+        kubectl -n lab15 exec client -- curl -s -m 5 api | grep -q "hello from api"
+      hints:
+        - "ה-Probe בודק פורט אחר ממה שהאפליקציה מאזינה"
+      solution: |
+        kubectl -n lab15 describe pod <api-pod>     # Readiness probe failed ... :8080
+        kubectl -n lab15 edit deployment api       # readinessProbe.httpGet.port: 8080 -> 5678
+    - id: 7
+      phase: "Troubleshooting"
+      type: "action_check"
+      question: "ה-Deployment בשם legacy צריך 45 שניות כדי לעלות, אבל ה-Liveness הורג אותו אחרי כ-20 שניות (לולאת CrashLoop). הוסף startupProbe שנותן לו עד 60 שניות לעלות, בלי לשנות את ה-livenessProbe."
+      specs:
+        - "startupProbe: exec cat /tmp/started"
+        - "periodSeconds: 2, failureThreshold: 30"
+      validation_script: |
+        kubectl -n lab15 get deploy legacy -o jsonpath='{.spec.template.spec.containers[0].startupProbe.exec.command}' | grep -q started &&
+        kubectl -n lab15 rollout status deploy/legacy --timeout=150s &&
+        sleep 10 &&
+        [ "$(kubectl -n lab15 get pod -l app=legacy --field-selector=status.phase=Running -o jsonpath='{.items[0].status.containerStatuses[0].ready}')" = "true" ]
+      hints:
+        - "startupProbe משבית את ה-Liveness עד שהוא מצליח פעם אחת"
+      solution: |
+        kubectl -n lab15 edit deploy legacy
+        # מתחת ל-livenessProbe הוסף:
+        #   startupProbe:
+        #     exec: {command: ["cat", "/tmp/started"]}
+        #     periodSeconds: 2
+        #     failureThreshold: 30
+    - id: 8
+      phase: "Troubleshooting"
+      type: "multiple_choice"
+      question: "לאפליקציה שתלויה במסד נתונים: אם המסד נופל, איזה Probe צריך לבדוק את החיבור למסד?"
+      options:
+        - "Liveness, כדי שהאפליקציה תופעל מחדש"
+        - "Readiness, כדי שהאפליקציה תצא זמנית מה-Service בלי restart מיותר"
+        - "Startup"
+        - "אף אחד"
+      correct_answer: "Readiness, כדי שהאפליקציה תצא זמנית מה-Service בלי restart מיותר"
+      hints:
+        - "האם restart יתקן מסד נתונים שנפל?"
+      solution: |
+        # תלות חיצונית -> readiness. liveness צריך לבדוק רק את התהליך עצמו,
+        # אחרת תקלה במסד תגרום ל-restart של כל ה-Pods במקביל (cascading failure).
+    - id: 9
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ל-Deployment 3 רפליקות. באחת מהן ה-Readiness Probe מתחיל להיכשל. מה תראה עליה ב-kubectl get pods?"
+      options:
+        - "READY 1/1, RESTARTS 1"
+        - "הוא נעלם מהרשימה"
+        - "READY 0/1, RESTARTS 0"
+        - "CrashLoopBackOff"
+      correct_answer: "READY 0/1, RESTARTS 0"
+      hints:
+        - "Readiness מפעיל מחדש, או רק מוציא מהתור?"
+      solution: |
+        # ה-Pod ממשיך לרוץ בלי restart, אבל לא מקבל תעבורה. הבקשות הולכות לשני ה-Pods האחרים.
+    - id: 10
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "הגדרת Liveness Probe מסוג httpGet לנתיב /healthz, אבל באפליקציה אין נתיב כזה והיא מחזירה 404. חוץ מזה היא עובדת מצוין. מה יקרה?"
+      options:
+        - "הקונטיינר יופעל מחדש שוב ושוב"
+        - "שום דבר, האפליקציה תקינה"
+        - "ה-Pod רק ייצא מה-Service"
+        - "Kubernetes יבדוק את / במקום"
+      correct_answer: "הקונטיינר יופעל מחדש שוב ושוב"
+      hints:
+        - "האם 404 נחשב הצלחה?"
+      learn: "בדיקת httpGet עוברת רק כשהתשובה היא קוד בין 200 ל-399. כל קוד אחר, או חוסר תשובה, נחשב כישלון."
+      solution: |
+        # 404 הוא כישלון, ולכן kubelet הורג קונטיינר תקין שוב ושוב. Probe שגוי גרוע יותר מבלי Probe.
+    - id: 11
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "אפליקציה בלי שום Probe נתקעה: התהליך חי, אבל הוא לא עונה לבקשות. מה תראה ב-kubectl get pods?"
+      options:
+        - "0/1 Running"
+        - "Error"
+        - "CrashLoopBackOff"
+        - "1/1 Running"
+      correct_answer: "1/1 Running"
+      hints:
+        - "מה Kubernetes יודע על האפליקציה כשאין Probe?"
+      solution: |
+        # בלי Probe, Kubernetes רואה רק שהתהליך חי. ה-Pod נראה תקין וממשיך לקבל בקשות שלא ייענו.
+    - id: 12
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "הגדרת startupProbe עם periodSeconds: 5 ו-failureThreshold: 12. האפליקציה צריכה 90 שניות כדי לעלות. מה יקרה?"
+      options:
+        - "היא תעלה אחרי 90 שניות"
+        - "הקונטיינר ייהרג אחרי כ-60 שניות ויתחיל מחדש"
+        - "ה-Liveness יתחיל אחרי 90 שניות"
+        - "ה-Pod יימחק"
+      correct_answer: "הקונטיינר ייהרג אחרי כ-60 שניות ויתחיל מחדש"
+      hints:
+        - "כפול: כמה זמן ה-Probe מחכה בסך הכל?"
+      solution: |
+        # 5 x 12 = 60 שניות. זה פחות מ-90, ולכן האפליקציה לא תעלה אף פעם. צריך failureThreshold של 18 לפחות, ועדיף עם מרווח.
+  cleanup_commands:
+    - "kubectl delete namespace lab15 --wait=false"

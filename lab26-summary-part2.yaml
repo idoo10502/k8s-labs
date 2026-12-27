@@ -1,0 +1,395 @@
+# מעבדת סיכום לחלק 2 (מעבדות 01-14): בונים חנות קטנה מאפס ומתקנים תקלות
+lab:
+  title: "Lab 26: סיכום חלק 2 - חנות קטנה מאפס"
+  difficulty: "Intermediate"
+  estimated_time_minutes: 50
+  initial_environment:
+    description: "namespace ריק בשם sum2. בונים אפליקציה שלמה: מסד Redis עם סיסמה, אתר nginx שמקבל את התוכן מ-ConfigMap, Services ו-Ingress, ובסוף מתקנים תקלות. אין רמזים לפי מעבדה, תצטרך לזכור!"
+    setup_commands:
+      - "kubectl create namespace sum2"
+      - "minikube addons enable ingress >/dev/null 2>&1; echo ingress addon ok"
+  tasks:
+    - id: 1
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "הסיסמה של המסד צריכה להגיע לקונטיינר. איזה משאב מתאים לשמור אותה, ולמה?"
+      options: ["ConfigMap, כי הוא מוצפן", "Secret, כי הוא מיועד למידע רגיש (אבל base64 הוא לא הצפנה)", "ישירות ב-Image", "ב-label של ה-Pod"]
+      correct_answer: "Secret, כי הוא מיועד למידע רגיש (אבל base64 הוא לא הצפנה)"
+      hints:
+        - "חזור ל-Lab 03: מה ההבדל בין ConfigMap ל-Secret?"
+      solution: |
+        # Secret. כדי שבאמת יהיה מוגן: RBAC, Encryption at Rest, או Vault
+    - id: 2
+      phase: "Imperative"
+      type: "action_check"
+      question: "צור Secret בשם db-secret עם המפתח password והערך Sup3rPass."
+      specs: ["Secret: db-secret", "key: password = Sup3rPass"]
+      validation_script: |
+        [ "$(kubectl -n sum2 get secret db-secret -o jsonpath='{.data.password}' | base64 -d)" = "Sup3rPass" ]
+      hints:
+        - |
+            Secret מסוג generic עם ערך מילולי (Lab 03 משימה 4)
+            שלד:
+            apiVersion: v1
+            kind: Secret
+            metadata:
+              name: ___
+              namespace: ___
+            type: ___
+            data:
+              password: ___
+      solution: |
+        echo -n Sup3rPass | base64     # U3VwM3JQYXNz
+        notepad db-secret.yaml
+
+        apiVersion: v1
+        kind: Secret
+        metadata:
+          name: db-secret
+          namespace: sum2
+        type: Opaque
+        data:
+          password: U3VwM3JQYXNz
+
+        kubectl apply -f db-secret.yaml
+    - id: 3
+      phase: "Declarative"
+      type: "action_check"
+      question: "כתוב db.yaml: Deployment בשם db (redis:7) שהסיסמה שלו נלקחת מה-Secret למשתנה REDIS_PASSWORD ומועברת ל-Redis דרך args, ו-Service בשם db על פורט 6379."
+      specs: ["Deployment: db, image redis:7", "env REDIS_PASSWORD מ-secretKeyRef db-secret/password", "args: [\"--requirepass\", \"$(REDIS_PASSWORD)\"]", "Service: db, port 6379"]
+      validation_script: |
+        kubectl -n sum2 rollout status deploy/db --timeout=120s &&
+        [ "$(kubectl -n sum2 get deploy db -o jsonpath='{.spec.template.spec.containers[0].env[0].valueFrom.secretKeyRef.name}')" = "db-secret" ] &&
+        [ -n "$(kubectl -n sum2 get endpoints db -o jsonpath='{.subsets[0].addresses[0].ip}')" ] &&
+        kubectl -n sum2 exec deploy/db -- redis-cli -a Sup3rPass --no-auth-warning ping | grep -q PONG
+      hints:
+        - |
+            env עם valueFrom.secretKeyRef, ו-Kubernetes מציב את $(VAR) בתוך args
+            שלד:
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              selector:
+                matchLabels:
+                  app: ___
+              template:
+                metadata:
+                  labels:
+                    app: ___
+                spec:
+                  containers:
+                  - name: ___
+                    image: ___
+                    args:
+                    - ___
+                    env:
+                    - name: ___
+                      valueFrom:
+                        secretKeyRef:
+                          name: ___
+                          key: ___
+                    ports:
+                    - containerPort: ___
+            ---
+            apiVersion: v1
+            kind: Service
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              selector:
+                app: ___
+              ports:
+              - port: ___
+                targetPort: ___
+      learn: "בתוך command/args אפשר לכתוב $(VAR_NAME), ו-Kubernetes מחליף אותו בערך של משתנה סביבה שהוגדר בקונטיינר. כך מעבירים סוד כפרמטר בלי לכתוב אותו בקובץ."
+      solution: |
+        notepad db.yaml
+
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: db, namespace: sum2}
+        spec:
+          selector: {matchLabels: {app: db}}
+          template:
+            metadata: {labels: {app: db}}
+            spec:
+              containers:
+              - name: redis
+                image: redis:7
+                args: ["--requirepass", "$(REDIS_PASSWORD)"]
+                env:
+                - name: REDIS_PASSWORD
+                  valueFrom: {secretKeyRef: {name: db-secret, key: password}}
+                ports: [{containerPort: 6379}]
+        ---
+        apiVersion: v1
+        kind: Service
+        metadata: {name: db, namespace: sum2}
+        spec: {selector: {app: db}, ports: [{port: 6379, targetPort: 6379}]}
+
+        kubectl apply -f db.yaml
+    - id: 4
+      phase: "Declarative"
+      type: "action_check"
+      question: "צור ConfigMap בשם web-content עם index.html שהתוכן שלו shop v1, ו-Deployment בשם web (nginx:1.25, 2 רפליקות) שמחבר אותו ל-/usr/share/nginx/html. צור גם Service בשם web על פורט 80."
+      specs: ["ConfigMap: web-content (index.html = shop v1)", "Deployment: web, nginx:1.25, replicas 2", "Service: web, port 80"]
+      validation_script: |
+        kubectl -n sum2 rollout status deploy/web --timeout=120s &&
+        [ "$(kubectl -n sum2 get endpoints web -o jsonpath='{.subsets[0].addresses[*].ip}' | wc -w)" -eq 2 ] &&
+        kubectl -n sum2 run chk-$RANDOM --rm -i --restart=Never --image=busybox:1.36 -- wget -qO- -T 5 http://web | grep -q "shop v1"
+      hints:
+        - |
+            ConfigMap כ-Volume (Lab 08), והחשיפה עם Service מקובץ YAML (Lab 02)
+            שלד:
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              replicas: ___
+              selector:
+                matchLabels:
+                  app: ___
+              template:
+                metadata:
+                  labels:
+                    app: ___
+                spec:
+                  containers:
+                  - name: ___
+                    image: ___
+                    ports:
+                    - containerPort: ___
+                    volumeMounts:
+                    - name: ___
+                      mountPath: ___
+                  volumes:
+                  - name: ___
+                    configMap:
+                      name: ___
+            ---
+            apiVersion: v1
+            kind: ConfigMap
+            metadata:
+              name: ___
+              namespace: ___
+            data:
+              index.html: ___
+            ---
+            apiVersion: v1
+            kind: Service
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              selector:
+                app: ___
+              ports:
+              - port: ___
+                targetPort: ___
+      solution: |
+        notepad web.yaml
+
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: web, namespace: sum2}
+        spec:
+          replicas: 2
+          selector: {matchLabels: {app: web}}
+          template:
+            metadata: {labels: {app: web}}
+            spec:
+              containers:
+              - name: nginx
+                image: nginx:1.25
+                ports: [{containerPort: 80}]
+                volumeMounts: [{name: html, mountPath: /usr/share/nginx/html}]
+              volumes: [{name: html, configMap: {name: web-content}}]
+
+        ---
+        apiVersion: v1
+        kind: ConfigMap
+        metadata: {name: web-content, namespace: sum2}
+        data:
+          index.html: shop v1
+        ---
+        apiVersion: v1
+        kind: Service
+        metadata: {name: web, namespace: sum2}
+        spec:
+          selector: {app: web}
+          ports: [{port: 80, targetPort: 80}]
+
+        kubectl apply -f web.yaml
+    - id: 5
+      phase: "Imperative"
+      type: "action_check"
+      question: "צור Ingress בשם shop שמנתב את shop.sum2.local ל-Service בשם web בפורט 80."
+      specs: ["Ingress: shop", "host: shop.sum2.local -> web:80", "class: nginx"]
+      validation_script: |
+        [ "$(kubectl -n sum2 get ingress shop -o jsonpath='{.spec.rules[0].host}')" = "shop.sum2.local" ] &&
+        [ "$(kubectl -n sum2 get ingress shop -o jsonpath='{.spec.rules[0].http.paths[0].backend.service.name}')" = "web" ]
+      hints:
+        - |
+            kubectl create ingress עם --class ו---rule (Lab 06 משימה 4)
+            שלד:
+            apiVersion: networking.k8s.io/v1
+            kind: Ingress
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              ingressClassName: ___
+              rules:
+              - host: ___
+                http:
+                  paths:
+                  - path: ___
+                    pathType: ___
+                    backend:
+                      service:
+                        name: ___
+                        port:
+                          number: ___
+      solution: |
+        notepad shop-ingress.yaml
+
+        apiVersion: networking.k8s.io/v1
+        kind: Ingress
+        metadata:
+          name: shop
+          namespace: sum2
+        spec:
+          ingressClassName: nginx
+          rules:
+            - host: shop.sum2.local
+              http:
+                paths:
+                  - path: /
+                    pathType: Prefix
+                    backend:
+                      service:
+                        name: web
+                        port:
+                          number: 80
+
+        kubectl apply -f shop-ingress.yaml
+    - id: 6
+      phase: "Declarative"
+      type: "action_check"
+      question: "עדכן את התוכן ל-shop v2 בלי לשנות את ה-Deployment, וודא שהאתר מחזיר v2."
+      validation_script: |
+        for i in $(seq 1 12); do
+          kubectl -n sum2 run chk-$RANDOM --rm -i --restart=Never --image=busybox:1.36 -- wget -qO- -T 5 http://web 2>/dev/null | grep -q "shop v2" && exit 0
+          sleep 10
+        done
+        exit 1
+      hints:
+        - "ConfigMap שמחובר כתיקייה מתעדכן לבד תוך כדקה (Lab 08 משימה 8)"
+      solution: |
+        kubectl -n sum2 edit configmap web-content     # index.html: shop v2
+        # Volume של ConfigMap מתעדכן לבד תוך עד דקה
+    - id: 7
+      phase: "Troubleshooting"
+      type: "action_check"
+      pre_task_commands:
+        - "kubectl -n sum2 patch svc web -p '{\"spec\":{\"selector\":{\"app\":\"wbe\"}}}'"
+      question: "מוזרקת תקלה: האתר הפסיק לענות, אבל ה-Pods של web רצים. מצא ותקן."
+      validation_script: |
+        [ "$(kubectl -n sum2 get endpoints web -o jsonpath='{.subsets[0].addresses[*].ip}' | wc -w)" -eq 2 ]
+      hints:
+        - "Pods רצים ואין תשובה? בדוק את ה-Endpoints של ה-Service"
+      solution: |
+        kubectl -n sum2 get endpoints web          # ריק
+        kubectl -n sum2 edit svc web               # selector: app: wbe -> app: web
+    - id: 8
+      phase: "Troubleshooting"
+      type: "action_check"
+      pre_task_commands:
+        - |
+          cat <<'YAML' | kubectl apply -f -
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: worker, namespace: sum2}
+          spec:
+            selector: {matchLabels: {app: worker}}
+            template:
+              metadata: {labels: {app: worker}}
+              spec:
+                containers:
+                - name: worker
+                  image: busybox:1.36
+                  command: ["sh", "-c", "echo connecting with $DB_PASS; sleep 36000"]
+                  env:
+                  - name: DB_PASS
+                    valueFrom: {secretKeyRef: {name: db-secret, key: pass}}
+          YAML
+      question: "מוזרקת תקלה: ה-Deployment בשם worker לא עולה. תקן כך שירוץ עם הסיסמה מ-db-secret, בלי לשנות את ה-Secret."
+      validation_script: |
+        kubectl -n sum2 rollout status deploy/worker --timeout=90s &&
+        kubectl -n sum2 logs deploy/worker | grep -q "connecting with Sup3rPass"
+      hints:
+        - "kubectl get pods יראה CreateContainerConfigError. describe יגיד איזה מפתח חסר"
+      solution: |
+        kubectl -n sum2 describe pod -l app=worker | tail -5   # couldn't find key pass in Secret sum2/db-secret
+        kubectl -n sum2 edit deploy worker                     # key: pass -> key: password
+    - id: 9
+      phase: "Troubleshooting"
+      type: "multiple_choice"
+      question: "מחקת בטעות את ה-Pod של db. מה יקרה, ומה יקרה לנתונים ב-Redis?"
+      options: ["ה-Pod לא יחזור", "ה-Deployment ייצור Pod חדש, אבל הנתונים ייעלמו כי אין Volume קבוע", "ה-Pod יחזור עם כל הנתונים", "כל ה-namespace יימחק"]
+      correct_answer: "ה-Deployment ייצור Pod חדש, אבל הנתונים ייעלמו כי אין Volume קבוע"
+      hints:
+        - "מי מחזיר Pods שנמחקו? ואיפה Redis שומר את הנתונים כאן?"
+      solution: |
+        # Self-healing של ReplicaSet מחזיר את ה-Pod. נתונים שורדים רק ב-PV (Lab 07) או ב-StatefulSet עם volumeClaimTemplates (Lab 11)
+    - id: 10
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "עדכנת את הסיסמה ב-db-secret, אבל לא נגעת ב-Pod של db, שמקבל אותה כמשתנה סביבה. באיזו סיסמה Redis משתמש עכשיו?"
+      options:
+        - "החדשה"
+        - "בשתיהן"
+        - "בלי סיסמה"
+        - "הישנה"
+      correct_answer: "הישנה"
+      hints:
+        - "מתי נקראים משתני סביבה?"
+      solution: |
+        # משתני סביבה נקראים רק כשהקונטיינר עולה. צריך ליצור את ה-Pod מחדש.
+    - id: 11
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "הקטנת את web ל-0 רפליקות. ה-Service וה-Ingress עדיין קיימים. מה יקבל גולש שנכנס ל-shop.sum2.local?"
+      options:
+        - "404"
+        - "503"
+        - "דף ריק עם קוד 200"
+        - "את הדף האחרון שנשמר"
+      correct_answer: "503"
+      hints:
+        - "יש חוק מתאים ב-Ingress, אבל מי יענה?"
+      learn: "ב-Ingress של nginx: 404 = אין חוק שמתאים לכתובת. 503 = יש חוק, אבל ל-Service אין Pods שיענו."
+      solution: |
+        # ה-Ingress מצא Service, אבל אין לו Endpoints, ולכן 503. שגיאת 404 הייתה מרמזת שהחוק עצמו חסר.
+    - id: 12
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "מחקת את ה-ConfigMap בשם web-content בזמן ש-2 ה-Pods של web רצים. אחר כך הגדלת ל-3 רפליקות. מה תראה?"
+      options:
+        - "2 Pods ב-Running ואחד תקוע ב-ContainerCreating"
+        - "3 Pods ב-Running"
+        - "3 Pods תקועים"
+        - "ה-ConfigMap נוצר מחדש"
+      correct_answer: "2 Pods ב-Running ואחד תקוע ב-ContainerCreating"
+      hints:
+        - "מי מה-Pods צריך עכשיו לחבר את ה-Volume?"
+      solution: |
+        # ה-Pods הקיימים כבר חיברו את הקבצים. ה-Pod החדש לא מוצא את ה-ConfigMap ולא יכול לעלות.
+  cleanup_commands:
+    - "kubectl delete namespace sum2"

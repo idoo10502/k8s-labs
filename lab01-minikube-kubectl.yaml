@@ -1,0 +1,275 @@
+# מבוסס על סרטונים 5-6 בפלייליסט: Minikube and Kubectl explained / Kubectl Basic Commands
+lab:
+  title: "Lab 01: Minikube ו-kubectl - פקודות בסיס ודיבאג של Pod"
+  difficulty: "Beginner"
+  estimated_time_minutes: 35
+  source_videos: [5, 6]
+  initial_environment:
+    description: "קלאסטר Minikube רץ. ב-namespace בשם lab01 יש Deployment תקין בשם web, Deployment שבור בשם api, ו-Pod בשם vault שמחזיק קובץ סודי."
+    setup_commands:
+      - "minikube status"
+      - "kubectl create namespace lab01"
+      - "kubectl -n lab01 create deployment web --image=nginx:1.25"
+      - "kubectl -n lab01 create deployment api --image=nginx:1.255-typo"
+      - "kubectl -n lab01 run vault --image=busybox:1.36 -- sh -c 'mkdir -p /data && echo k8s-rocks > /data/secret.txt && sleep 36000'"
+  tasks:
+    - id: 1
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "כמה Nodes יש בקלאסטר, ומה התפקיד שלהם?"
+      options: ["1 - control-plane (מאסטר ו-worker באותו Node)", "2 - מאסטר אחד ו-worker אחד", "3 - שלושה workers", "0 - Minikube לא משתמש ב-Nodes"]
+      correct_answer: "1 - control-plane (מאסטר ו-worker באותו Node)"
+      hints:
+        - "ב-Minikube כל רכיבי הקלאסטר רצים על מכונה אחת. איזו פקודה מציגה את המכונות (Nodes)?"
+      video: {"id": "azuwXALfyRg", "t": 25}
+      solution: |
+        kubectl get nodes
+    - id: 2
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "מה הסטטוס של ה-Pod ששייך ל-Deployment בשם api ב-namespace lab01?"
+      options: ["Running", "ImagePullBackOff או ErrImagePull", "Pending", "Completed"]
+      correct_answer: "ImagePullBackOff או ErrImagePull"
+      hints:
+        - "הסטטוס מופיע ברשימת ה-Pods. אל תשכח לציין את ה-namespace"
+      learn: "ImagePullBackOff / ErrImagePull: ה-Node לא מצליח להוריד את ה-Image (שם או tag שגוי, או registry פרטי). Kubernetes מנסה שוב ושוב עם המתנה הולכת וגדלה (BackOff)."
+      video: {id: "azuwXALfyRg", t: 168}
+      solution: |
+        kubectl -n lab01 get pods
+    - id: 3
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "באיזו גרסת Image משתמש ה-Deployment בשם web?"
+      options: ["nginx:latest", "nginx:1.16", "nginx:1.25", "nginx:1.255-typo"]
+      correct_answer: "nginx:1.25"
+      hints: ["פרטי ה-Image מופיעים ב-describe של ה-Pod ששייך ל-web"]
+      video: {"id": "azuwXALfyRg", "t": 506}
+      solution: |
+        kubectl -n lab01 get pods                 # מצא את שם ה-Pod שמתחיל ב-web-
+        kubectl -n lab01 describe pod <web-pod>   # השורה Image:
+    - id: 4
+      phase: "Imperative"
+      type: "action_check"
+      question: "צור ב-lab01 Deployment בשם nginx-depl מה-Image nginx, בפקודה אחת."
+      specs:
+        - "Namespace: lab01"
+        - "Name: nginx-depl"
+        - "Image: nginx"
+      validation_script: |
+        kubectl -n lab01 get deploy nginx-depl -o jsonpath='{.spec.template.spec.containers[0].image}' | grep -q '^nginx' &&
+        kubectl -n lab01 rollout status deploy/nginx-depl --timeout=60s
+      hints:
+        - "יש פקודת create ייעודית ל-Deployment"
+      video: {id: "azuwXALfyRg", t: 100}
+      solution: |
+        kubectl -n lab01 create deployment nginx-depl --image=nginx
+    - id: 5
+      phase: "Imperative"
+      type: "action_check"
+      question: "ערוך את nginx-depl עם kubectl edit כך שישתמש ב-nginx:1.16, ובדוק שה-Pod הישן הוחלף בחדש."
+      specs:
+        - "Image: nginx:1.16"
+      validation_script: |
+        [ "$(kubectl -n lab01 get deploy nginx-depl -o jsonpath='{.spec.template.spec.containers[0].image}')" = "nginx:1.16" ] &&
+        kubectl -n lab01 rollout status deploy/nginx-depl --timeout=90s
+      hints: ["משנים את ה-Deployment (לא את ה-Pod): פותחים אותו בעורך ומחפשים את השורה image"]
+      video: {"id": "azuwXALfyRg", "t": 321}
+      solution: |
+        kubectl -n lab01 edit deployment nginx-depl
+        # בעורך: image: nginx  ->  image: nginx:1.16 , שמור וסגור
+        kubectl -n lab01 get pods      # הישן ב-Terminating, החדש ב-Running
+    - id: 6
+      phase: "Imperative"
+      type: "multiple_choice"
+      question: "מה קרה ל-ReplicaSet הישן של nginx-depl אחרי שינוי ה-Image?"
+      options: ["נמחק לגמרי", "נשאר עם 0 רפליקות (לצורך rollback)", "ממשיך להריץ Pod אחד", "שונה שמו ל-nginx-depl-old"]
+      correct_answer: "נשאר עם 0 רפליקות (לצורך rollback)"
+      hints:
+        - "Deployment מנהל ReplicaSet, ו-ReplicaSet מנהל Pods. מה קורה לישן אחרי עדכון?"
+      video: {"id": "azuwXALfyRg", "t": 400}
+      solution: |
+        kubectl -n lab01 get rs
+    - id: 7
+      phase: "Imperative"
+      type: "action_check"
+      question: "צור Deployment בשם mongo-depl מה-Image mongo:6.0, ובדוק את הלוגים שלו עד שתראה שהשרת מוכן לחיבורים."
+      specs:
+        - "Name: mongo-depl"
+        - "Image: mongo:6.0"
+      validation_script: |
+        kubectl -n lab01 rollout status deploy/mongo-depl --timeout=180s &&
+        kubectl -n lab01 logs deploy/mongo-depl | grep -qi "waiting for connections"
+      hints:
+        - "קודם צור את ה-Deployment, ואז קרא את הפלט של הקונטיינר"
+      video: {id: "azuwXALfyRg", t: 427}
+      solution: |
+        kubectl -n lab01 create deployment mongo-depl --image=mongo:6.0
+        kubectl -n lab01 get pods                # מצא את שם ה-Pod של mongo-depl
+        kubectl -n lab01 logs <mongo-depl-pod>   # חפש: Waiting for connections
+    - id: 8
+      phase: "Declarative"
+      type: "action_check"
+      question: "כתוב קובץ nginx-deployment.yaml עם Deployment בשם nginx-file (2 רפליקות, nginx:1.16, containerPort 80) והחל אותו עם apply."
+      specs:
+        - "Name: nginx-file"
+        - "Replicas: 2"
+        - "Image: nginx:1.16"
+        - "containerPort: 80"
+      validation_script: |
+        [ "$(kubectl -n lab01 get deploy nginx-file -o jsonpath='{.status.readyReplicas}')" = "2" ] &&
+        kubectl -n lab01 get deploy nginx-file -o jsonpath='{.metadata.annotations}' | grep -q last-applied-configuration
+      hints:
+        - |
+            אותו מבנה כמו בסרטון: apiVersion, kind, metadata, ו-spec עם replicas, selector ו-template
+            שלד:
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              replicas: ___
+              selector:
+                matchLabels:
+                  app: ___
+              template:
+                metadata:
+                  labels:
+                    app: ___
+                spec:
+                  containers:
+                  - name: ___
+                    image: ___
+                    ports:
+                    - containerPort: ___
+      video: {id: "azuwXALfyRg", t: 755}
+      solution: |
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata:
+          name: nginx-file
+          namespace: lab01
+        spec:
+          replicas: 2
+          selector:
+            matchLabels:
+              app: nginx-file
+          template:
+            metadata:
+              labels:
+                app: nginx-file
+            spec:
+              containers:
+              - name: nginx
+                image: nginx:1.16
+                ports:
+                - containerPort: 80
+        # kubectl apply -f nginx-deployment.yaml
+    - id: 9
+      phase: "Declarative"
+      type: "action_check"
+      question: "שנה בקובץ את מספר הרפליקות ל-3 והחל שוב. אל תשתמש ב-scale."
+      specs:
+        - "Replicas: 3"
+      validation_script: |
+        [ "$(kubectl -n lab01 get deploy nginx-file -o jsonpath='{.status.readyReplicas}')" = "3" ]
+      hints:
+        - "apply משווה את הקובץ למה שקיים ומעדכן רק את ההבדל"
+      video: {id: "azuwXALfyRg", t: 755}
+      solution: |
+        # replicas: 3 בקובץ, ואז:
+        kubectl apply -f nginx-deployment.yaml
+    - id: 10
+      phase: "Troubleshooting"
+      type: "action_check"
+      question: "ה-Deployment בשם api לא עולה. מצא את הסיבה ותקן כך שה-Pod יגיע ל-Running."
+      validation_script: |
+        kubectl -n lab01 rollout status deploy/api --timeout=90s
+      hints:
+        - "למה ה-Pod לא עולה? ה-Events בסוף ה-describe מספרים"
+      video: {"id": "azuwXALfyRg", "t": 506}
+      solution: |
+        kubectl -n lab01 get pods                  # ה-Pod של api ב-ImagePullBackOff
+        kubectl -n lab01 describe pod <api-pod>    # Events: Failed to pull image nginx:1.255-typo
+        kubectl -n lab01 edit deployment api       # image: nginx:1.25 , שמור וסגור
+    - id: 11
+      phase: "Troubleshooting"
+      type: "action_check"
+      question: "בתוך ה-Pod בשם vault יש קובץ /data/secret.txt. היכנס ל-Pod עם exec, קרא את המילה שבקובץ, ואז צור Deployment ששמו הוא המילה הזו, מה-Image nginx."
+      specs: ["Deployment: <המילה שבקובץ>", "Image: nginx"]
+      validation_script: |
+        kubectl -n lab01 get deployment k8s-rocks -o jsonpath='{.spec.template.spec.containers[0].image}' | grep -q nginx
+      hints: ["exec עם -it נותן טרמינל בתוך הקונטיינר. שם קוראים את הקובץ עם cat"]
+      learn: "ב-Image קטנים (כמו busybox) אין bash, לכן פותחים /bin/sh במקום /bin/bash. יוצאים מהקונטיינר עם exit."
+      video: {"id": "azuwXALfyRg", "t": 558}
+      solution: |
+        kubectl -n lab01 exec -it vault -- /bin/sh
+        cat /data/secret.txt      # k8s-rocks
+        exit
+        kubectl -n lab01 create deployment k8s-rocks --image=nginx
+    - id: 12
+      phase: "Inspection"
+      type: "multiple_choice"
+      optional: true
+      question: "יצרת Deployment בשם shop עם רפליקה אחת, ואז מחקת את ה-Pod שלו עם kubectl delete pod. מה תראה ב-kubectl get pod אחרי כמה שניות?"
+      options:
+        - "No resources found"
+        - "Pod חדש עם סיומת אחרת בשם"
+        - "אותו Pod, עם אותו שם בדיוק"
+        - "ה-Pod הישן בסטטוס Completed"
+      correct_answer: "Pod חדש עם סיומת אחרת בשם"
+      hints:
+        - "מי אחראי שתמיד תהיה רפליקה אחת?"
+      video: {id: "azuwXALfyRg", t: 225}
+      solution: |
+        # ה-ReplicaSet רואה 0 Pods במקום 1, ויוצר Pod חדש. ל-Pod החדש יש סיומת אקראית חדשה.
+    - id: 13
+      phase: "Inspection"
+      type: "multiple_choice"
+      optional: true
+      question: "הרצת kubectl create deployment cache --image=redis. איך ייראה שם ה-Pod שנוצר?"
+      options:
+        - "cache"
+        - "cache-0"
+        - "redis-cache"
+        - "cache-<מזהה ה-ReplicaSet>-<סיומת אקראית>"
+      correct_answer: "cache-<מזהה ה-ReplicaSet>-<סיומת אקראית>"
+      hints:
+        - "Deployment יוצר ReplicaSet, וה-ReplicaSet יוצר Pod. כל שכבה מוסיפה משהו לשם"
+      video: {id: "azuwXALfyRg", t: 225}
+      solution: |
+        # שם ה-Pod = שם ה-Deployment + מזהה ה-ReplicaSet + סיומת אקראית.
+    - id: 14
+      phase: "Inspection"
+      type: "multiple_choice"
+      optional: true
+      question: "החלת קובץ עם kubectl apply -f, ומיד הרצת שוב את אותה פקודה בלי לשנות כלום בקובץ. מה יודפס בפעם השנייה?"
+      options:
+        - "deployment.apps/nginx-file unchanged"
+        - "deployment.apps/nginx-file created"
+        - "deployment.apps/nginx-file configured"
+        - "שגיאה: AlreadyExists"
+      correct_answer: "deployment.apps/nginx-file unchanged"
+      hints:
+        - "apply משווה בין הקובץ למה שכבר קיים בקלאסטר"
+      video: {id: "azuwXALfyRg", t: 755}
+      solution: |
+        # created = נוצר, configured = עודכן, unchanged = אין הבדל בין הקובץ לקלאסטר.
+    - id: 15
+      phase: "Inspection"
+      type: "multiple_choice"
+      optional: true
+      question: "יש Deployment בשם shop עם 3 רפליקות. הרצת kubectl delete deployment shop. מה יישאר ממנו?"
+      options:
+        - "3 Pods שממשיכים לרוץ"
+        - "ReplicaSet עם 0 רפליקות"
+        - "כלום: גם ה-ReplicaSet וגם ה-Pods נמחקים"
+        - "Pod אחד, לגיבוי"
+      correct_answer: "כלום: גם ה-ReplicaSet וגם ה-Pods נמחקים"
+      hints:
+        - "מי מנהל את ה-ReplicaSet וה-Pods?"
+      video: {id: "azuwXALfyRg", t: 225}
+      solution: |
+        # ה-Deployment הוא השכבה העליונה. כשמוחקים אותו, כל מה שמתחתיו נמחק איתו.
+  cleanup_commands:
+    - "kubectl delete namespace lab01"

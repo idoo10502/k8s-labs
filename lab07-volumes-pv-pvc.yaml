@@ -1,0 +1,376 @@
+# מבוסס על סרטון 13: Kubernetes Volumes explained - Persistent Volume, Persistent Volume Claim & Storage Class
+lab:
+  title: "Lab 07: אחסון קבוע - PersistentVolume, PVC ו-StorageClass"
+  difficulty: "Intermediate"
+  estimated_time_minutes: 50
+  source_videos: [13]
+  initial_environment:
+    description: "namespace ריק בשם lab07. ב-Minikube יש StorageClass ברירת מחדל שיוצר נפחים באופן דינמי."
+    setup_commands:
+      - "kubectl create namespace lab07"
+  tasks:
+    - id: 1
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "האם PersistentVolume שייך ל-namespace?"
+      options: ["כן, תמיד", "לא, הוא משאב של כל הקלאסטר. ה-PVC שייך ל-namespace", "רק אם יש StorageClass", "רק ב-Minikube"]
+      correct_answer: "לא, הוא משאב של כל הקלאסטר. ה-PVC שייך ל-namespace"
+      hints:
+        - "מה ראית ב-Lab 05 עם api-resources?"
+      video: {"id": "0swOh5C3OVM", "t": 383}
+      solution: |
+        kubectl api-resources --namespaced=false   # persistentvolumes מופיע ברשימה
+    - id: 2
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "מה שם ה-StorageClass ברירת המחדל ב-Minikube, ומה ה-provisioner שלו?"
+      options: ["standard / k8s.io/minikube-hostpath", "default / kubernetes.io/aws-ebs", "local / no-provisioner", "fast / csi-hostpath"]
+      correct_answer: "standard / k8s.io/minikube-hostpath"
+      hints:
+        - "StorageClass יוצר PVs אוטומטית"
+      video: {"id": "0swOh5C3OVM", "t": 1085}
+      solution: |
+        kubectl get storageclass
+    - id: 3
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "לפי הסרטון, מי בדרך כלל יוצר PersistentVolume ומי יוצר PVC?"
+      options: ["המפתח יוצר את שניהם", "אדמין הקלאסטר יוצר PV (או StorageClass), והמפתח יוצר PVC", "Kubernetes יוצר את שניהם תמיד", "PVC נוצר אוטומטית מה-Pod"]
+      correct_answer: "אדמין הקלאסטר יוצר PV (או StorageClass), והמפתח יוצר PVC"
+      hints:
+        - "PVC הוא בקשה. מי מבקש ומי מספק?"
+      video: {id: "0swOh5C3OVM", t: 197}
+      solution: |
+        # Admin: PV / StorageClass. User: PVC + שימוש בו ב-Pod.
+    - id: 4
+      phase: "Imperative"
+      type: "action_check"
+      question: "צור PersistentVolume ידני בשם pv-manual מסוג hostPath."
+      specs:
+        - "Name: pv-manual"
+        - "capacity: 1Gi"
+        - "accessModes: ReadWriteOnce"
+        - "storageClassName: manual"
+        - "hostPath: /data/lab07"
+      validation_script: |
+        [ "$(kubectl get pv pv-manual -o jsonpath='{.spec.storageClassName}')" = "manual" ] &&
+        [ "$(kubectl get pv pv-manual -o jsonpath='{.spec.hostPath.path}')" = "/data/lab07" ]
+      hints:
+        - |
+            אין פקודת create ל-PV, צריך YAML
+            שלד:
+            apiVersion: v1
+            kind: PersistentVolume
+            metadata:
+              name: ___
+            spec:
+              capacity:
+                storage: ___
+              accessModes:
+              - ___
+              storageClassName: ___
+              hostPath:
+                path: ___
+      learn: "hostPath = תיקייה על ה-Node עצמו. מתאים לתרגול ב-Minikube, לא לפרודקשן (הנתונים תקועים על Node אחד)."
+      video: {"id": "0swOh5C3OVM", "t": 321}
+      solution: |
+        apiVersion: v1
+        kind: PersistentVolume
+        metadata: {name: pv-manual}
+        spec:
+          capacity: {storage: 1Gi}
+          accessModes: [ReadWriteOnce]
+          storageClassName: manual
+          hostPath: {path: /data/lab07}
+    - id: 5
+      phase: "Imperative"
+      type: "action_check"
+      question: "צור PVC בשם pvc-manual ב-lab07 שמבקש 500Mi מה-class בשם manual, וודא שהוא Bound ל-pv-manual."
+      specs:
+        - "Name: pvc-manual"
+        - "storageClassName: manual"
+        - "requests.storage: 500Mi"
+      validation_script: |
+        [ "$(kubectl -n lab07 get pvc pvc-manual -o jsonpath='{.status.phase}')" = "Bound" ] &&
+        [ "$(kubectl -n lab07 get pvc pvc-manual -o jsonpath='{.spec.volumeName}')" = "pv-manual" ]
+      hints:
+        - |
+            PVC נקשר ל-PV שמתאים לו בגודל, accessModes ו-storageClassName
+            שלד:
+            apiVersion: v1
+            kind: PersistentVolumeClaim
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              storageClassName: ___
+              accessModes:
+              - ___
+              resources:
+                requests:
+                  storage: ___
+      video: {"id": "0swOh5C3OVM", "t": 550}
+      solution: |
+        apiVersion: v1
+        kind: PersistentVolumeClaim
+        metadata: {name: pvc-manual, namespace: lab07}
+        spec:
+          storageClassName: manual
+          accessModes: [ReadWriteOnce]
+          resources: {requests: {storage: 500Mi}}
+    - id: 6
+      phase: "Declarative"
+      type: "action_check"
+      question: "צור Pod בשם writer (busybox:1.36) שמחבר את pvc-manual ל-/data, כותב לקובץ /data/note.txt את המילה hello-persist, ונשאר לרוץ."
+      specs:
+        - "Pod: writer"
+        - "mountPath: /data"
+        - "command: echo hello-persist > /data/note.txt && sleep 36000"
+      validation_script: |
+        kubectl -n lab07 wait pod/writer --for=condition=Ready --timeout=60s &&
+        kubectl -n lab07 exec writer -- cat /data/note.txt | grep -q hello-persist
+      hints:
+        - |
+            Pod מחבר PVC בשני מקומות: volumes ו-volumeMounts
+            שלד:
+            apiVersion: v1
+            kind: Pod
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              containers:
+              - name: ___
+                image: ___
+                command:
+                - ___
+                volumeMounts:
+                - name: ___
+                  mountPath: ___
+              volumes:
+              - name: ___
+                persistentVolumeClaim:
+                  claimName: ___
+      video: {"id": "0swOh5C3OVM", "t": 607}
+      solution: |
+        apiVersion: v1
+        kind: Pod
+        metadata: {name: writer, namespace: lab07}
+        spec:
+          containers:
+          - name: writer
+            image: busybox:1.36
+            command: ["sh", "-c", "echo hello-persist > /data/note.txt && sleep 36000"]
+            volumeMounts: [{name: data, mountPath: /data}]
+          volumes:
+          - name: data
+            persistentVolumeClaim: {claimName: pvc-manual}
+    - id: 7
+      phase: "Declarative"
+      type: "action_check"
+      question: "מחק את writer, וצור Pod חדש בשם reader שמחבר את אותו PVC ורק קורא. ודא שהקובץ שרד."
+      specs:
+        - "Pod: reader"
+        - "command: sleep 36000"
+      validation_script: |
+        ! kubectl -n lab07 get pod writer 2>/dev/null &&
+        kubectl -n lab07 wait pod/reader --for=condition=Ready --timeout=60s &&
+        kubectl -n lab07 exec reader -- cat /data/note.txt | grep -q hello-persist
+      hints:
+        - "הנתונים חיים ב-PV, לא ב-Pod"
+      video: {"id": "0swOh5C3OVM", "t": 634}
+      solution: |
+        kubectl -n lab07 delete pod writer
+        # אותו קובץ כמו writer, עם name: reader ו-command: ["sleep","36000"]
+    - id: 8
+      phase: "Declarative"
+      type: "action_check"
+      question: "צור PVC בשם pvc-dynamic (200Mi, StorageClass בשם standard) ותראה שנוצר PV בשבילו אוטומטית."
+      specs:
+        - "Name: pvc-dynamic"
+        - "storageClassName: standard"
+        - "requests.storage: 200Mi"
+      validation_script: |
+        [ "$(kubectl -n lab07 get pvc pvc-dynamic -o jsonpath='{.status.phase}')" = "Bound" ] &&
+        pv=$(kubectl -n lab07 get pvc pvc-dynamic -o jsonpath='{.spec.volumeName}') &&
+        [ "$(kubectl get pv "$pv" -o jsonpath='{.spec.storageClassName}')" = "standard" ]
+      hints:
+        - |
+            בלי PV ידני: ה-StorageClass ייצור אותו
+            שלד:
+            apiVersion: v1
+            kind: PersistentVolumeClaim
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              storageClassName: ___
+              accessModes:
+              - ___
+              resources:
+                requests:
+                  storage: ___
+      video: {"id": "0swOh5C3OVM", "t": 1194}
+      solution: |
+        apiVersion: v1
+        kind: PersistentVolumeClaim
+        metadata: {name: pvc-dynamic, namespace: lab07}
+        spec:
+          storageClassName: standard
+          accessModes: [ReadWriteOnce]
+          resources: {requests: {storage: 200Mi}}
+    - id: 9
+      phase: "Declarative"
+      type: "multiple_choice"
+      question: "מה ה-Reclaim Policy של ה-PV שנוצר דינמית, ומה יקרה לו כשמוחקים את pvc-dynamic?"
+      options: ["Retain - הוא נשאר", "Delete - הוא נמחק יחד עם ה-PVC", "Recycle - הוא מתרוקן", "אין לו policy"]
+      correct_answer: "Delete - הוא נמחק יחד עם ה-PVC"
+      hints:
+        - "kubectl get pv מראה עמודה בשם RECLAIM POLICY"
+      learn: "מעבר לסרטון: Reclaim Policy קובע מה קורה ל-PV כשמוחקים את ה-PVC. Delete = ה-PV והדיסק נמחקים יחד עם ה-PVC. Retain = נשארים וצריך לנקות ידנית."
+      optional: true
+      solution: |
+        kubectl get pv
+    - id: 10
+      phase: "Troubleshooting"
+      type: "action_check"
+      pre_task_commands:
+        - |
+          cat <<'EOF' | kubectl apply -n lab07 -f -
+          apiVersion: v1
+          kind: PersistentVolumeClaim
+          metadata: {name: pvc-fast}
+          spec: {storageClassName: fast-ssd, accessModes: [ReadWriteOnce], resources: {requests: {storage: 100Mi}}}
+          ---
+          apiVersion: v1
+          kind: Pod
+          metadata: {name: app-fast}
+          spec:
+            containers: [{name: app, image: "busybox:1.36", command: ["sleep","36000"], volumeMounts: [{name: d, mountPath: /d}]}]
+            volumes: [{name: d, persistentVolumeClaim: {claimName: pvc-fast}}]
+          EOF
+      question: "ה-Pod בשם app-fast תקוע ב-Pending. מצא את הסיבה ותקן כך שירוץ (שם ה-PVC חייב להישאר pvc-fast)."
+      validation_script: |
+        kubectl -n lab07 wait pod/app-fast --for=condition=Ready --timeout=90s
+      hints:
+        - "Pod ב-Pending בגלל PVC ב-Pending. למה ה-PVC לא נקשר?"
+      video: {"id": "0swOh5C3OVM", "t": 1194}
+      solution: |
+        kubectl -n lab07 describe pvc pvc-fast   # storageclass "fast-ssd" not found
+        # storageClassName של PVC קיים לא ניתן לשינוי, וה-PVC מוגן כל עוד Pod משתמש בו.
+        # לכן מוחקים את שניהם ויוצרים מחדש עם storageClassName: standard
+        kubectl -n lab07 delete pod app-fast
+        kubectl -n lab07 delete pvc pvc-fast
+        notepad pvc-fast.yaml
+
+        apiVersion: v1
+        kind: PersistentVolumeClaim
+        metadata: {name: pvc-fast, namespace: lab07}
+        spec: {storageClassName: standard, accessModes: [ReadWriteOnce], resources: {requests: {storage: 100Mi}}}
+        ---
+        apiVersion: v1
+        kind: Pod
+        metadata: {name: app-fast, namespace: lab07}
+        spec:
+          containers: [{name: app, image: "busybox:1.36", command: ["sleep","36000"], volumeMounts: [{name: d, mountPath: /d}]}]
+          volumes: [{name: d, persistentVolumeClaim: {claimName: pvc-fast}}]
+
+        kubectl apply -f pvc-fast.yaml
+    - id: 11
+      phase: "Troubleshooting"
+      type: "action_check"
+      pre_task_commands:
+        - |
+          cat <<'EOF' | kubectl apply -f -
+          apiVersion: v1
+          kind: PersistentVolume
+          metadata: {name: pv-small}
+          spec: {capacity: {storage: 1Gi}, accessModes: [ReadWriteOnce], storageClassName: manual-small, hostPath: {path: /data/lab07-small}}
+          ---
+          apiVersion: v1
+          kind: PersistentVolumeClaim
+          metadata: {name: pvc-big, namespace: lab07}
+          spec: {storageClassName: manual-small, accessModes: [ReadWriteOnce], resources: {requests: {storage: 5Gi}}}
+          EOF
+      question: "ה-PVC בשם pvc-big לא מתחבר ל-pv-small. תקן כך שיהיה Bound ל-pv-small."
+      validation_script: |
+        [ "$(kubectl -n lab07 get pvc pvc-big -o jsonpath='{.spec.volumeName}')" = "pv-small" ]
+      hints:
+        - "PVC לא נקשר ל-PV קטן ממה שהוא מבקש"
+      video: {"id": "0swOh5C3OVM", "t": 575}
+      solution: |
+        kubectl -n lab07 describe pvc pvc-big    # מבקש 5Gi, ו-pv-small הוא רק 1Gi
+        # גודל מבוקש של PVC אפשר רק להגדיל, אז מוחקים ויוצרים מחדש
+        kubectl -n lab07 delete pvc pvc-big
+        notepad pvc-big.yaml
+
+        apiVersion: v1
+        kind: PersistentVolumeClaim
+        metadata: {name: pvc-big, namespace: lab07}
+        spec: {storageClassName: manual-small, accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}
+
+        kubectl apply -f pvc-big.yaml
+        kubectl -n lab07 get pvc pvc-big   # STATUS Bound, VOLUME pv-small
+    - id: 12
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "מסד נתונים רץ ב-Deployment בלי שום Volume. הוספת נתונים, ואז ה-Pod נמחק ונוצר מחדש. מה יהיה במסד?"
+      options:
+        - "כל הנתונים"
+        - "רק הנתונים מהדקה האחרונה"
+        - "כלום, הנתונים אבדו"
+        - "ה-Pod החדש לא יעלה"
+      correct_answer: "כלום, הנתונים אבדו"
+      hints:
+        - "איפה נשמרים קבצים שנכתבו בתוך קונטיינר?"
+      video: {id: "0swOh5C3OVM", t: 634}
+      solution: |
+        # קבצים בתוך קונטיינר נעלמים יחד איתו. לכן מסד נתונים צריך Volume קבוע.
+    - id: 13
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "PV בגודל 1Gi התחבר ל-PVC שביקש רק 500Mi. מה יופיע בעמודה CAPACITY ב-kubectl get pvc?"
+      options:
+        - "1Gi"
+        - "500Mi"
+        - "524Mi"
+        - "<none>"
+      correct_answer: "1Gi"
+      hints:
+        - "האם אפשר לתת ל-PVC רק חלק מ-PV?"
+      video: {id: "0swOh5C3OVM", t: 575}
+      solution: |
+        # PVC מקבל PV שלם, אחד לאחד. לכן רואים את הגודל של ה-PV, ושאר המקום לא זמין ל-PVC אחר.
+    - id: 14
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "יצרת PVC מה-class בשם manual שמבקש 5Gi. ה-PV היחיד מה-class הזה הוא בגודל 1Gi. מה יהיה הסטטוס של ה-PVC?"
+      options:
+        - "Bound, עם 1Gi"
+        - "Failed"
+        - "Lost"
+        - "Pending"
+      correct_answer: "Pending"
+      hints:
+        - "PVC מחפש PV שעונה על כל הדרישות שלו"
+      video: {id: "0swOh5C3OVM", t: 575}
+      solution: |
+        # אין PV מתאים, אז ה-PVC מחכה ב-Pending. אם ייווצר PV מתאים, הוא יתחבר אליו.
+    - id: 15
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "יש PVC בשם data ב-namespace בשם default. יצרת ב-lab07 Pod שמשתמש ב-claimName: data. מה יקרה?"
+      options:
+        - "ה-Pod ירוץ ויתחבר ל-PVC"
+        - "ה-Pod יישאר ב-Pending, כי הוא מחפש PVC רק ב-lab07"
+        - "ה-PVC יעבור ל-lab07"
+        - "ה-Pod ירוץ בלי Volume"
+      correct_answer: "ה-Pod יישאר ב-Pending, כי הוא מחפש PVC רק ב-lab07"
+      hints:
+        - "PV הוא משאב של כל הקלאסטר. ומה לגבי PVC?"
+      video: {id: "0swOh5C3OVM", t: 607}
+      solution: |
+        # PVC חייב להיות באותו namespace כמו ה-Pod שמשתמש בו.
+  cleanup_commands:
+    - "kubectl delete namespace lab07"
+    - "kubectl delete pv pv-manual pv-small --ignore-not-found"

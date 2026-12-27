@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="he">
+<head>
+  <meta charset="utf-8">
+  <title>Kubernetes Labs</title>
+  <link rel="stylesheet" href="/vendor/xterm.css">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <button id="pathToggle" title="הצג/הסתר את המסלול">☰ מסלול</button>
+    <div class="brand">☸ Kubernetes Labs</div>
+    <select id="labSelect"></select>
+    <div id="progressBar"><div id="progressFill"></div></div>
+    <span id="progressText"></span>
+  </header>
+  <main>
+    <section id="termPane">
+      <div class="paneHead" dir="ltr">
+        <span>Terminal (Git Bash)</span>
+        <span class="termBtns">
+          <button id="termCopyBtn" class="mini" title="מעתיק את הטקסט המסומן, או את הפלט של הפקודה האחרונה אם לא סימנת כלום">📋 Copy</button>
+          <button id="wideBtn" class="mini">↔ No wrap</button>
+          <button id="reconnectBtn" class="mini" title="Open a new shell">↻ New shell</button>
+        </span>
+      </div>
+      <div id="terminal"></div>
+    </section>
+    <div id="divider"></div>
+    <section id="taskPane" dir="rtl">
+      <div id="taskBar" class="hidden"></div>
+      <div id="moduleBanner"></div>
+      <div id="labHeader"></div>
+      <div id="envBox"></div>
+      <nav id="taskNav"></nav>
+      <div id="taskCard"></div>
+      <div id="output"></div>
+    </section>
+    <section id="videoPane" class="hidden" dir="rtl"></section>
+    <div id="pathDivider" title="גרור כדי לשנות רוחב (לחיצה כפולה: רוחב רגיל)"></div>
+    <aside id="pathPane" dir="rtl"></aside>
+  </main>
+  <script src="/vendor/xterm.js"></script>
+  <script src="/vendor/addon-fit.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

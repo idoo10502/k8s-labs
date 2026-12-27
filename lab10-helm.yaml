@@ -1,0 +1,235 @@
+# מבוסס על סרטון 11 (What is Helm) וסרטון 19 (Step by Step Application Deployment using Helm), מותאם ל-Minikube
+lab:
+  title: "Lab 10: Helm - Charts, Values, Upgrade ו-Rollback"
+  difficulty: "Intermediate"
+  estimated_time_minutes: 50
+  source_videos: [11, 19]
+  initial_environment:
+    description: "helm מותקן במחשב. namespace ריק בשם lab10, ותיקיית עבודה ~/k8s-labs-work/lab10 עם קובץ values שבור בשם bad-values.yaml."
+    setup_commands:
+      - "helm version"
+      - "kubectl create namespace lab10"
+      - "mkdir -p ~/k8s-labs-work/lab10"
+      - "printf 'replicaCount: two\\nimage:\\n  tag: \"1.25\"\\n' > ~/k8s-labs-work/lab10/bad-values.yaml"
+  tasks:
+    - id: 1
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "אילו שני תפקידים עיקריים יש ל-Helm לפי הסרטון?"
+      options: ["Monitoring ו-Logging", "מנהל חבילות ל-Kubernetes ומנוע Templates", "CNI ו-DNS", "בניית Images ו-Registry"]
+      correct_answer: "מנהל חבילות ל-Kubernetes ומנוע Templates"
+      hints:
+        - "השווה ל-apt או ל-npm, ולקבצים עם {{ }}"
+      video: {"id": "-ykwb1d0DXU", "t": 40}
+      solution: |
+        # Package manager + templating engine (וגם ניהול releases)
+    - id: 2
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "איזה רכיב צד שרת היה ב-Helm 2 והוסר ב-Helm 3, בגלל בעיות אבטחה?"
+      options: ["Chart Museum", "Tiller", "Kustomize", "etcd"]
+      correct_answer: "Tiller"
+      hints:
+        - "רכיב שרץ בתוך הקלאסטר ב-Helm 2"
+      video: {"id": "-ykwb1d0DXU", "t": 698}
+      solution: |
+        # Tiller
+    - id: 3
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "אילו קבצים ותיקיות הם הבסיס של כל Chart?"
+      options: ["Dockerfile ו-Makefile", "Chart.yaml, values.yaml ותיקיית templates/", "kustomization.yaml", "package.json"]
+      correct_answer: "Chart.yaml, values.yaml ותיקיית templates/"
+      hints:
+        - "צור Chart והסתכל מה נוצר"
+      video: {"id": "-ykwb1d0DXU", "t": 514}
+      solution: |
+        helm create demo && ls demo
+    - id: 4
+      phase: "Imperative"
+      type: "action_check"
+      question: "צור Chart חדש בשם webapp בתיקיית העבודה, והתקן אותו ב-lab10 כ-release בשם web1."
+      specs:
+        - "Chart: ~/k8s-labs-work/lab10/webapp"
+        - "Release: web1, namespace lab10"
+      validation_script: |
+        helm -n lab10 status web1 | grep -q 'STATUS: deployed' &&
+        kubectl -n lab10 rollout status deploy/web1-webapp --timeout=90s
+      hints:
+        - "helm create בונה Chart מוכן, helm install מתקין אותו"
+      learn: "מעבר לסרטון: helm create NAME יוצר Chart לדוגמה (nginx) עם המבנה שראית בסרטון: Chart.yaml, values.yaml ותיקיית templates. release = התקנה של Chart עם שם."
+      video: {"id": "-ykwb1d0DXU", "t": 514}
+      solution: |
+        cd ~/k8s-labs-work/lab10
+        helm create webapp
+        helm install web1 ./webapp -n lab10
+    - id: 5
+      phase: "Imperative"
+      type: "action_check"
+      question: "שדרג את web1 ל-3 רפליקות בלי לערוך קבצים."
+      specs:
+        - "replicaCount: 3"
+        - "revision: 2"
+      validation_script: |
+        [ "$(kubectl -n lab10 get deploy web1-webapp -o jsonpath='{.spec.replicas}')" = "3" ] &&
+        helm -n lab10 history web1 | grep -q '^2'
+      hints:
+        - "upgrade מעדכן release קיים, ואפשר לשנות ערך בלי קובץ"
+      video: {"id": "-ykwb1d0DXU", "t": 665}
+      solution: |
+        helm upgrade web1 ./webapp -n lab10 --set replicaCount=3
+    - id: 6
+      phase: "Imperative"
+      type: "action_check"
+      question: "החזר את web1 לגרסה הראשונה שלו (revision 1)."
+      validation_script: |
+        [ "$(kubectl -n lab10 get deploy web1-webapp -o jsonpath='{.spec.replicas}')" = "1" ] &&
+        helm -n lab10 history web1 | tail -1 | grep -qi 'rollback to 1'
+      hints:
+        - "Helm שומר היסטוריה של כל release"
+      video: {"id": "-ykwb1d0DXU", "t": 748}
+      solution: |
+        helm rollback web1 1 -n lab10
+    - id: 7
+      phase: "Declarative"
+      type: "action_check"
+      question: "כתוב קובץ my-values.yaml שקובע image.tag=1.25 ו-service.type=NodePort, והתקן release שני בשם web2 עם הקובץ."
+      specs:
+        - "Release: web2"
+        - "image.tag: 1.25"
+        - "service.type: NodePort"
+      validation_script: |
+        [ "$(kubectl -n lab10 get svc web2-webapp -o jsonpath='{.spec.type}')" = "NodePort" ] &&
+        kubectl -n lab10 get deploy web2-webapp -o jsonpath='{.spec.template.spec.containers[0].image}' | grep -q ':1.25$'
+      hints:
+        - "קובץ values משלך דורס את ברירות המחדל של ה-Chart"
+      video: {"id": "-ykwb1d0DXU", "t": 597}
+      solution: |
+        cd ~/k8s-labs-work/lab10
+        notepad my-values.yaml
+
+        image:
+          tag: "1.25"
+        service:
+          type: NodePort
+
+        helm install web2 ./webapp -n lab10 -f my-values.yaml
+    - id: 8
+      phase: "Declarative"
+      type: "multiple_choice"
+      question: "הרץ helm template web3 ./webapp. מה הפקודה הזו עושה?"
+      options: ["מתקינה release", "מציגה את ה-YAML הסופי אחרי הצבת ה-values, בלי להתקין כלום", "יוצרת Chart חדש", "מעלה Chart ל-repo"]
+      correct_answer: "מציגה את ה-YAML הסופי אחרי הצבת ה-values, בלי להתקין כלום"
+      hints:
+        - "חשוב על dry-run של Helm"
+      video: {id: "-ykwb1d0DXU", t: 275}
+      optional: true
+      learn: "מעבר לסרטון: helm template ממלא את קובצי ה-templates בערכים ומדפיס את ה-YAML הסופי, בלי להתקין כלום. טוב לבדוק מה Helm עומד ליצור."
+      solution: |
+        helm template web3 ./webapp | less
+    - id: 9
+      phase: "Troubleshooting"
+      type: "action_check"
+      question: "התקנה של release בשם web3 עם ~/k8s-labs-work/lab10/bad-values.yaml נכשלת. תקן את הקובץ (2 רפליקות) והתקן."
+      specs:
+        - "Release: web3"
+        - "replicas: 2"
+      validation_script: |
+        [ "$(kubectl -n lab10 get deploy web3-webapp -o jsonpath='{.spec.replicas}')" = "2" ] &&
+        ! grep -q 'replicaCount: two' ~/k8s-labs-work/lab10/bad-values.yaml
+      hints:
+        - "קרא את השגיאה: איזה שדה ומה הסוג הצפוי?"
+      video: {"id": "-ykwb1d0DXU", "t": 597}
+      solution: |
+        notepad ~/k8s-labs-work/lab10/bad-values.yaml    # replicaCount: two -> replicaCount: 2
+        helm install web3 ./webapp -n lab10 -f ~/k8s-labs-work/lab10/bad-values.yaml
+    - id: 10
+      phase: "Troubleshooting"
+      type: "action_check"
+      pre_task_commands:
+        - "helm install web4 ~/k8s-labs-work/lab10/webapp -n lab10 --set image.tag=does-not-exist"
+      question: "ה-release בשם web4 הותקן, אבל ה-Pod שלו לא עולה. תקן אותו דרך helm (לא עם kubectl edit)."
+      validation_script: |
+        kubectl -n lab10 rollout status deploy/web4-webapp --timeout=90s &&
+        [ "$(helm -n lab10 history web4 -o json | grep -o '"revision"' | wc -l)" -ge 2 ]
+      hints:
+        - "למה ה-Pod לא עולה? describe יגיד"
+      video: {"id": "-ykwb1d0DXU", "t": 748}
+      solution: |
+        helm upgrade web4 ./webapp -n lab10 --set image.tag=1.25
+    - id: 11
+      phase: "Troubleshooting"
+      type: "action_check"
+      question: "הסר את web2 לגמרי, כולל כל המשאבים שלו."
+      validation_script: |
+        ! helm -n lab10 status web2 >/dev/null 2>&1 &&
+        ! kubectl -n lab10 get deploy web2-webapp >/dev/null 2>&1
+      hints:
+        - "פקודת Helm שמוחקת release"
+      video: {"id": "JGtJj_nAA2s", "t": 1715}
+      solution: |
+        helm uninstall web2 -n lab10
+    - id: 12
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ב-template כתוב replicas: {{ .Values.replicaCount }}, וב-values.yaml כתוב replicaCount: 1. התקנת עם my-values.yaml שיש בו רק service.type. כמה רפליקות יהיו?"
+      options:
+        - "0"
+        - "ההתקנה תיכשל, כי replicaCount חסר"
+        - "2"
+        - "1"
+      correct_answer: "1"
+      hints:
+        - "מה קורה לערך שלא דרסת?"
+      video: {id: "-ykwb1d0DXU", t: 597}
+      solution: |
+        # הקובץ שלך מתמזג עם values.yaml ודורס רק את מה שכתוב בו. replicaCount נשאר 1.
+    - id: 13
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "הרצת helm install web5 ./webapp -f my-values.yaml --set image.tag=1.27, ובקובץ my-values.yaml כתוב image.tag: \"1.25\". איזו גרסה תותקן?"
+      options:
+        - "1.25"
+        - "1.27"
+        - "הגרסה שב-values.yaml"
+        - "שגיאה, הערך הוגדר פעמיים"
+      correct_answer: "1.27"
+      hints:
+        - "איזה מקור חזק יותר?"
+      learn: "מעבר לסרטון: סדר הערכים ב-Helm, מהחלש לחזק: values.yaml של ה-Chart, אחר כך קובץ שהועבר עם -f, ואחר כך --set."
+      video: {id: "-ykwb1d0DXU", t: 665}
+      solution: |
+        # --set גובר על הקובץ, ולכן 1.27.
+    - id: 14
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "התקנת release (revision 1), עשית helm upgrade (revision 2), ואז helm rollback לגרסה 1. מה יהיה מספר ה-revision האחרון ב-helm history?"
+      options:
+        - "3"
+        - "1"
+        - "2"
+        - "0"
+      correct_answer: "3"
+      hints:
+        - "האם rollback מוחק היסטוריה, או מוסיף לה?"
+      video: {id: "-ykwb1d0DXU", t: 748}
+      solution: |
+        # rollback יוצר revision חדש, 3, עם התוכן של 1. ההיסטוריה לא נמחקת.
+    - id: 15
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "התקנת את אותו Chart פעמיים: פעם כ-release בשם dev ופעם כ-release בשם prod. אחר כך הרצת helm uninstall dev. מה יקרה ל-prod?"
+      options:
+        - "יימחק גם, כי זה אותו Chart"
+        - "יחזור לגרסה קודמת"
+        - "ימשיך לרוץ כרגיל"
+        - "ה-Chart יימחק מהדיסק"
+      correct_answer: "ימשיך לרוץ כרגיל"
+      hints:
+        - "מה ההבדל בין Chart ל-release?"
+      video: {id: "-ykwb1d0DXU", t: 514}
+      solution: |
+        # Chart הוא התבנית. כל release הוא התקנה נפרדת, עם משאבים והיסטוריה משלה.
+  cleanup_commands:
+    - "kubectl delete namespace lab10"
+    - "rm -rf ~/k8s-labs-work/lab10"

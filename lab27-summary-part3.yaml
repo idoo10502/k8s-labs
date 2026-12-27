@@ -1,0 +1,289 @@
+# מעבדת סיכום לחלק 3 (מעבדות 15-17): Probes, Scaling ואסטרטגיות פריסה על אפליקציה אחת
+lab:
+  title: "Lab 27: סיכום חלק 3 - API יציב, גמיש ובטוח לעדכון"
+  difficulty: "Intermediate"
+  estimated_time_minutes: 50
+  initial_environment:
+    description: "namespace בשם sum3 עם Pod בשם client (curl) לבדיקות. בונים API שמחזיר את הגרסה שלו, ומשלבים Probes, HPA, PDB, Rolling Update ו-Canary."
+    setup_commands:
+      - "kubectl create namespace sum3"
+      - "minikube addons enable metrics-server >/dev/null 2>&1; echo metrics-server ok"
+      - "kubectl -n sum3 run client --image=curlimages/curl:8.10.1 --command -- sleep 36000"
+  helpers: |
+    # 20 בקשות ל-api וסיכום התשובות:
+    kubectl -n sum3 exec client -- sh -c 'for i in $(seq 20); do curl -s -m 2 api; done' | sort | uniq -c
+  tasks:
+    - id: 1
+      phase: "Declarative"
+      type: "action_check"
+      question: "כתוב api.yaml: Deployment בשם api (3 רפליקות, hashicorp/http-echo:1.0, args -text=v1, פורט 5678) עם readinessProbe מסוג httpGet, requests של 50m CPU, ו-RollingUpdate עם maxSurge 1 ו-maxUnavailable 0. וגם Service בשם api (80 ל-5678)."
+      specs: ["Deployment: api, replicas 3, text v1", "readinessProbe httpGet / :5678", "resources.requests.cpu: 50m", "maxSurge 1, maxUnavailable 0", "Service: api 80->5678"]
+      validation_script: |
+        kubectl -n sum3 rollout status deploy/api --timeout=120s &&
+        [ "$(kubectl -n sum3 get deploy api -o jsonpath='{.spec.strategy.rollingUpdate.maxUnavailable}')" = "0" ] &&
+        [ "$(kubectl -n sum3 get deploy api -o jsonpath='{.spec.template.spec.containers[0].readinessProbe.httpGet.port}')" = "5678" ] &&
+        [ -n "$(kubectl -n sum3 get deploy api -o jsonpath='{.spec.template.spec.containers[0].resources.requests.cpu}')" ] &&
+        kubectl -n sum3 exec client -- curl -s -m 3 api | grep -qx v1
+      hints:
+        - |
+            שלב שלושה דברים שעשית: Probe מ-Lab 15, requests מ-Lab 16, strategy מ-Lab 17
+            שלד:
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              replicas: ___
+              strategy:
+                type: ___
+                rollingUpdate:
+                  maxSurge: ___
+                  maxUnavailable: ___
+              selector:
+                matchLabels:
+                  app: ___
+                  track: ___
+              template:
+                metadata:
+                  labels:
+                    app: ___
+                    track: ___
+                spec:
+                  containers:
+                  - name: ___
+                    image: ___
+                    args:
+                    - ___
+                    ports:
+                    - containerPort: ___
+                    readinessProbe:
+                      httpGet:
+                        path: ___
+                        port: ___
+                      periodSeconds: ___
+                    resources:
+                      requests:
+                        cpu: ___
+                      limits:
+                        cpu: ___
+            ---
+            apiVersion: v1
+            kind: Service
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              selector:
+                app: ___
+              ports:
+              - port: ___
+                targetPort: ___
+      solution: |
+        notepad api.yaml
+
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: api, namespace: sum3}
+        spec:
+          replicas: 3
+          strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 1, maxUnavailable: 0}}
+          selector: {matchLabels: {app: api, track: stable}}
+          template:
+            metadata: {labels: {app: api, track: stable}}
+            spec:
+              containers:
+              - name: api
+                image: hashicorp/http-echo:1.0
+                args: ["-text=v1"]
+                ports: [{containerPort: 5678}]
+                readinessProbe: {httpGet: {path: /, port: 5678}, periodSeconds: 3}
+                resources: {requests: {cpu: 50m}, limits: {cpu: 200m}}
+        ---
+        apiVersion: v1
+        kind: Service
+        metadata: {name: api, namespace: sum3}
+        spec: {selector: {app: api}, ports: [{port: 80, targetPort: 5678}]}
+
+        kubectl apply -f api.yaml
+    - id: 2
+      phase: "Imperative"
+      type: "action_check"
+      question: "צור HPA ל-api: יעד 60% CPU, מינימום 3, מקסימום 6. חכה שב-TARGETS יופיע מספר."
+      validation_script: |
+        [ "$(kubectl -n sum3 get hpa api -o jsonpath='{.spec.minReplicas}/{.spec.maxReplicas}')" = "3/6" ] &&
+        for i in $(seq 1 12); do
+          v=$(kubectl -n sum3 get hpa api -o jsonpath='{.status.currentMetrics[0].resource.current.averageUtilization}' 2>/dev/null)
+          [ -n "$v" ] && exit 0; sleep 10
+        done; exit 1
+      hints:
+        - "kubectl autoscale (Lab 16 משימה 5). אם נשאר unknown: יש requests?"
+      solution: |
+        kubectl -n sum3 autoscale deployment api --cpu-percent=60 --min=3 --max=6
+        kubectl -n sum3 get hpa api -w
+    - id: 3
+      phase: "Declarative"
+      type: "action_check"
+      question: "צור PodDisruptionBudget בשם api-pdb שמשאיר לפחות 2 Pods של api זמינים."
+      validation_script: |
+        [ "$(kubectl -n sum3 get pdb api-pdb -o jsonpath='{.spec.minAvailable}')" = "2" ] &&
+        [ "$(kubectl -n sum3 get pdb api-pdb -o jsonpath='{.status.currentHealthy}')" -ge 3 ]
+      hints:
+        - "kubectl create pdb עם --selector ו---min-available"
+      solution: |
+        kubectl -n sum3 create pdb api-pdb --selector=app=api --min-available=2
+    - id: 4
+      phase: "Imperative"
+      type: "action_check"
+      question: "שחרר גרסה חדשה: שנה את הטקסט ל-v2 וחכה שה-rollout יסתיים. כל הבקשות צריכות להחזיר v2."
+      validation_script: |
+        kubectl -n sum3 rollout status deploy/api --timeout=120s &&
+        out=$(kubectl -n sum3 exec client -- sh -c 'for i in $(seq 15); do curl -s -m 2 api; echo; done') &&
+        echo "$out" | grep -qx v2 && ! echo "$out" | grep -qx v1
+      hints:
+        - "שינוי ב-args של ה-template מפעיל Rolling Update (edit או apply לקובץ)"
+      solution: |
+        kubectl -n sum3 edit deploy api          # args: ["-text=v2"]
+        kubectl -n sum3 rollout status deploy/api
+    - id: 5
+      phase: "Troubleshooting"
+      type: "action_check"
+      pre_task_commands:
+        - "kubectl -n sum3 patch deploy api --type=json -p='[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/image\",\"value\":\"hashicorp/http-echo:no-such-tag\"}]'"
+      question: "מוזרקת תקלה: מישהו עדכן את api ל-Image שלא קיים. ודא שהאתר עדיין עונה v2, והחזר את ה-Deployment לגרסה התקינה הקודמת בפקודה אחת."
+      validation_script: |
+        kubectl -n sum3 rollout status deploy/api --timeout=120s &&
+        [ "$(kubectl -n sum3 get deploy api -o jsonpath='{.spec.template.spec.containers[0].image}')" = "hashicorp/http-echo:1.0" ] &&
+        kubectl -n sum3 exec client -- curl -s -m 3 api | grep -qx v2
+      hints:
+        - "maxUnavailable=0 שמר על הישנים. איזו פקודת rollout מחזירה אחורה?"
+      solution: |
+        kubectl -n sum3 get pods -l app=api       # Pod חדש ב-ImagePullBackOff, 3 ישנים עובדים
+        kubectl -n sum3 rollout undo deploy/api
+    - id: 6
+      phase: "Declarative"
+      type: "action_check"
+      question: "Canary: צור Deployment בשם api-canary (רפליקה אחת, מחזיר v3) כך שה-Service בשם api ישלח אליו בערך רבע מהבקשות, בלי לשנות את ה-Service."
+      validation_script: |
+        kubectl -n sum3 rollout status deploy/api-canary --timeout=90s &&
+        out=$(kubectl -n sum3 exec client -- sh -c 'for i in $(seq 40); do curl -s -m 2 api; echo; done') &&
+        echo "$out" | grep -qx v3 && echo "$out" | grep -qx v2
+      hints:
+        - |
+            ה-Service בוחר לפי app=api. כמה Pods יהיו, ואחד מהם canary?
+            שלד:
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              replicas: ___
+              selector:
+                matchLabels:
+                  app: ___
+                  track: ___
+              template:
+                metadata:
+                  labels:
+                    app: ___
+                    track: ___
+                spec:
+                  containers:
+                  - name: ___
+                    image: ___
+                    args:
+                    - ___
+                    ports:
+                    - containerPort: ___
+                    readinessProbe:
+                      httpGet:
+                        path: ___
+                        port: ___
+      solution: |
+        notepad api-canary.yaml
+
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: api-canary, namespace: sum3}
+        spec:
+          replicas: 1
+          selector: {matchLabels: {app: api, track: canary}}
+          template:
+            metadata: {labels: {app: api, track: canary}}
+            spec:
+              containers:
+              - name: api
+                image: hashicorp/http-echo:1.0
+                args: ["-text=v3"]
+                ports: [{containerPort: 5678}]
+                readinessProbe: {httpGet: {path: /, port: 5678}}
+
+        kubectl apply -f api-canary.yaml
+        # 3 stable + 1 canary = 25%
+    - id: 7
+      phase: "Troubleshooting"
+      type: "multiple_choice"
+      question: "ה-canary תקין. למה ה-HPA של api לא ישנה את מספר ה-Pods של api-canary?"
+      options: ["כי HPA עובד רק בענן", "כי ה-HPA מכוון ל-Deployment בשם api בלבד (scaleTargetRef), גם אם ה-Service משותף", "כי ל-canary אין Service", "כי canary תמיד ברפליקה אחת"]
+      correct_answer: "כי ה-HPA מכוון ל-Deployment בשם api בלבד (scaleTargetRef), גם אם ה-Service משותף"
+      hints:
+        - "kubectl -n sum3 get hpa api -o yaml ותסתכל על scaleTargetRef"
+      solution: |
+        kubectl -n sum3 get hpa api -o jsonpath='{.spec.scaleTargetRef}'
+    - id: 8
+      phase: "Troubleshooting"
+      type: "multiple_choice"
+      question: "אחרי שהחלטת ש-v3 טוב: מה הדרך הנקייה לסיים את ה-Canary?"
+      options: ["למחוק את ה-Service", "לעדכן את api ל-v3 (rolling update) ואז למחוק את api-canary", "להגדיל את api-canary ל-100 רפליקות", "לעשות rollout undo"]
+      correct_answer: "לעדכן את api ל-v3 (rolling update) ואז למחוק את api-canary"
+      hints:
+        - "בסוף צריך להישאר Deployment אחד עם הגרסה החדשה"
+      solution: |
+        kubectl -n sum3 edit deployment api        # args: ["-text=v3"]
+        kubectl -n sum3 rollout status deploy/api
+        kubectl -n sum3 delete deploy api-canary
+    - id: 9
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ל-api יש 3 רפליקות עם maxUnavailable: 0. שחררת v2 שבה ה-readinessProbe בודק נתיב שגוי ולכן תמיד נכשל. מה יקבלו הגולשים?"
+      options:
+        - "שגיאות מכל הבקשות"
+        - "v2"
+        - "v1, כי ה-rollout נתקע"
+        - "חצי v1 וחצי v2"
+      correct_answer: "v1, כי ה-rollout נתקע"
+      hints:
+        - "האם Pod שלא Ready מקבל תעבורה, או מחליף Pod ישן?"
+      solution: |
+        # ה-Pod החדש לא נהיה Ready, ולכן הישנים נשארים וממשיכים לענות. Readiness הגן על הפריסה.
+    - id: 10
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ל-api יש 3 Pods ול-api-canary אחד, מאחורי אותו Service. בגלל עומס, ה-HPA הגדיל את api ל-6. כמה מהתעבורה מגיעה עכשיו ל-canary?"
+      options:
+        - "כ-14%"
+        - "כ-25%"
+        - "כ-50%"
+        - "כ-33%"
+      correct_answer: "כ-14%"
+      hints:
+        - "אחד מתוך כמה?"
+      solution: |
+        # Pod אחד מתוך 7, כלומר כ-14%. לפני העומס זה היה אחד מתוך 4, 25%.
+    - id: 11
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ל-api יש 3 רפליקות, כולן על אותו Node, ו-PDB עם min-available=2. התחיל kubectl drain. כמה Pods של api אפשר לפנות בבת אחת?"
+      options:
+        - "3"
+        - "1"
+        - "2"
+        - "0"
+      correct_answer: "1"
+      hints:
+        - "3 פחות המינימום"
+      solution: |
+        # מותר לפנות אחד. רק כש-Pod חלופי נהיה Ready ב-Node אחר, אפשר לפנות את הבא.
+  cleanup_commands:
+    - "kubectl delete namespace sum3"

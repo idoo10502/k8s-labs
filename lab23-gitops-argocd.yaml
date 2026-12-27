@@ -1,0 +1,306 @@
+# מבוסס על: What is GitOps (f5EpcWp0THw), ArgoCD Tutorial for Beginners (MeU5_k9ssrs), CI/CD Explained (AknbizcLq4w)
+lab:
+  title: "Lab 23: CI/CD ו-GitOps עם ArgoCD"
+  difficulty: "Advanced"
+  estimated_time_minutes: 65
+  source_videos: ["What is GitOps", "ArgoCD Tutorial", "CI/CD Explained"]
+  helpers: |
+    https://youtu.be/f5EpcWp0THw   (Nana - What is GitOps)
+    https://youtu.be/MeU5_k9ssrs   (Nana - ArgoCD Tutorial)
+    https://youtu.be/AknbizcLq4w   (Nana - CI/CD Explained)
+    Repo לדוגמה (ציבורי): https://github.com/argoproj/argocd-example-apps
+    פתיחת ממשק ArgoCD:
+      kubectl -n argocd port-forward svc/argocd-server 8080:443
+      https://localhost:8080   (הדפדפן יזהיר על תעודה. אפשר להמשיך)
+      משתמש: admin. סיסמה:
+      kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo
+  initial_environment:
+    description: "ההקמה מתקינה ArgoCD ב-namespace בשם argocd ויוצרת namespace ריק בשם lab23 שאליו ArgoCD יפרוס."
+    setup_commands:
+      - "kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f -"
+      - "kubectl apply -n argocd --server-side --force-conflicts -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml >/dev/null && echo argocd installed"
+      - "kubectl create namespace lab23"
+  tasks:
+    - id: 1
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "מה העיקרון המרכזי של GitOps?"
+      options:
+        - "מריצים kubectl apply ידנית אחרי כל commit"
+        - "Git הוא מקור האמת היחיד למצב הרצוי, ו-Agent בתוך הקלאסטר מושך ממנו ומסנכרן את הקלאסטר כל הזמן"
+        - "שומרים את ה-Images ב-Git"
+        - "Jenkins עושה deploy"
+      correct_answer: "Git הוא מקור האמת היחיד למצב הרצוי, ו-Agent בתוך הקלאסטר מושך ממנו ומסנכרן את הקלאסטר כל הזמן"
+      hints:
+        - "מה מקור האמת ב-GitOps?"
+      video: {id: "f5EpcWp0THw", t: 583}
+      solution: |
+        # declarative, versioned in Git, pulled automatically, continuously reconciled
+    - id: 2
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "בגישת push (ה-CI מריץ kubectl apply) לעומת pull (ArgoCD בתוך הקלאסטר), מה יתרון אבטחה של pull?"
+      options:
+        - "אין הבדל"
+        - "ה-CI לא צריך credentials לקלאסטר. רק ArgoCD, שרץ בתוכו, ניגש ל-API"
+        - "pull מהיר יותר"
+        - "pull לא צריך Git"
+      correct_answer: "ה-CI לא צריך credentials לקלאסטר. רק ArgoCD, שרץ בתוכו, ניגש ל-API"
+      hints:
+        - "איפה נשמר ה-kubeconfig בכל אחת מהגישות?"
+      video: {"id": "f5EpcWp0THw", "t": 410}
+      solution: |
+        # CI (Jenkins/GitLab/GitHub Actions): test -> build image -> push image -> עדכון tag בריפו של ה-manifests
+        # CD (ArgoCD): רואה את ה-commit ומסנכרן את הקלאסטר
+    - id: 3
+      phase: "Inspection"
+      type: "action_check"
+      question: "חכה ש-ArgoCD יעלה, היכנס לממשק (העזרים: port-forward וסיסמה) וסייר בו."
+      validation_script: |
+        kubectl -n argocd rollout status deploy/argocd-server --timeout=240s &&
+        kubectl -n argocd rollout status deploy/argocd-repo-server --timeout=120s &&
+        kubectl -n argocd rollout status statefulset/argocd-application-controller --timeout=120s
+      hints:
+        - "חכה ל-Pods, ואז port-forward לשרת"
+      video: {id: "MeU5_k9ssrs", t: 1826}
+      solution: |
+        kubectl -n argocd get pods
+        kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo
+        kubectl -n argocd port-forward svc/argocd-server 8080:443
+    - id: 4
+      phase: "Declarative"
+      type: "action_check"
+      question: "צור Application בשם guestbook (ב-namespace argocd) שמצביע על התיקייה guestbook ב-repo לדוגמה ופורס ל-lab23. בלי סנכרון אוטומטי. בממשק הוא יופיע OutOfSync."
+      specs:
+        - "Application: guestbook, namespace argocd, project default"
+        - "repoURL: https://github.com/argoproj/argocd-example-apps.git, targetRevision HEAD, path guestbook"
+        - "destination: https://kubernetes.default.svc, namespace lab23"
+      validation_script: |
+        [ "$(kubectl -n argocd get application guestbook -o jsonpath='{.spec.source.path}')" = "guestbook" ] &&
+        [ "$(kubectl -n argocd get application guestbook -o jsonpath='{.spec.destination.namespace}')" = "lab23" ] &&
+        for i in $(seq 1 12); do
+          s=$(kubectl -n argocd get application guestbook -o jsonpath='{.status.sync.status}')
+          [ "$s" = "OutOfSync" ] || [ "$s" = "Synced" ] && exit 0; sleep 5
+        done; exit 1
+      hints:
+        - |
+            Application = משאב של ArgoCD
+            שלד:
+            apiVersion: argoproj.io/v1alpha1
+            kind: Application
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              project: ___
+              source:
+                repoURL: ___
+                targetRevision: ___
+                path: ___
+              destination:
+                server: ___
+                namespace: ___
+      solution: |
+        apiVersion: argoproj.io/v1alpha1
+        kind: Application
+        metadata: {name: guestbook, namespace: argocd}
+        spec:
+          project: default
+          source:
+            repoURL: https://github.com/argoproj/argocd-example-apps.git
+            targetRevision: HEAD
+            path: guestbook
+          destination:
+            server: https://kubernetes.default.svc
+            namespace: lab23
+    - id: 5
+      phase: "Imperative"
+      type: "action_check"
+      question: "סנכרן את guestbook מהממשק (כפתור SYNC) וחכה שיהיה Synced ו-Healthy."
+      validation_script: |
+        for i in $(seq 1 18); do
+          s=$(kubectl -n argocd get application guestbook -o jsonpath='{.status.sync.status}/{.status.health.status}')
+          [ "$s" = "Synced/Healthy" ] && kubectl -n lab23 get deploy guestbook-ui >/dev/null && exit 0; sleep 5
+        done; echo "status: $s"; exit 1
+      hints:
+        - "בממשק: SYNC"
+      solution: |
+        # UI: guestbook -> SYNC -> SYNCHRONIZE
+        kubectl -n lab23 get all
+    - id: 6
+      phase: "Declarative"
+      type: "action_check"
+      question: "הפעל סנכרון אוטומטי עם selfHeal ו-prune ב-guestbook."
+      specs: ["syncPolicy.automated.selfHeal: true", "syncPolicy.automated.prune: true"]
+      validation_script: |
+        [ "$(kubectl -n argocd get application guestbook -o jsonpath='{.spec.syncPolicy.automated.selfHeal}')" = "true" ] &&
+        [ "$(kubectl -n argocd get application guestbook -o jsonpath='{.spec.syncPolicy.automated.prune}')" = "true" ]
+      hints:
+        - "syncPolicy.automated עם שני דגלים"
+      video: {"id": "MeU5_k9ssrs", "t": 2280}
+      solution: |
+        kubectl -n argocd edit application guestbook
+        # בתוך spec הוסף:
+        #   syncPolicy:
+        #     automated:
+        #       selfHeal: true
+        #       prune: true
+    - id: 7
+      phase: "Troubleshooting"
+      type: "multiple_choice"
+      question: "מוזרק שינוי ידני: מישהו הריץ kubectl scale ל-guestbook-ui ל-5 רפליקות. חכה 30 שניות והרץ kubectl -n lab23 get deploy. מה קרה?"
+      pre_task_commands:
+        - "kubectl -n lab23 scale deploy guestbook-ui --replicas=5"
+      options:
+        - "נשאר 5"
+        - "ArgoCD זיהה drift מול Git והחזיר ל-1 (selfHeal)"
+        - "ה-Deployment נמחק"
+        - "ArgoCD עשה commit ל-Git עם 5"
+      correct_answer: "ArgoCD זיהה drift מול Git והחזיר ל-1 (selfHeal)"
+      hints:
+        - "selfHeal מחזיר שינויים ידניים"
+      video: {"id": "MeU5_k9ssrs", "t": 2300}
+      solution: |
+        kubectl -n lab23 get deploy guestbook-ui
+        # ב-GitOps שינוי ידני בקלאסטר לא שורד. כל שינוי = commit ל-Git (ואז יש audit ו-rollback עם git revert)
+    - id: 8
+      phase: "Declarative"
+      type: "action_check"
+      question: "צור Application שני בשם helm-guestbook שפורס את ה-Helm Chart מהתיקייה helm-guestbook באותו repo, ל-namespace lab23-helm, עם replicaCount=2 ועם סנכרון אוטומטי ו-CreateNamespace."
+      specs:
+        - "Application: helm-guestbook, path helm-guestbook"
+        - "helm.parameters: replicaCount = \"2\""
+        - "destination namespace: lab23-helm"
+        - "syncPolicy: automated + syncOptions [CreateNamespace=true]"
+      validation_script: |
+        for i in $(seq 1 24); do
+          r=$(kubectl -n lab23-helm get deploy -o jsonpath='{.items[0].status.readyReplicas}' 2>/dev/null)
+          [ "$r" = "2" ] && exit 0; sleep 5
+        done; exit 1
+      hints:
+        - |
+            ArgoCD מזהה Chart לפי Chart.yaml
+            שלד:
+            apiVersion: argoproj.io/v1alpha1
+            kind: Application
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              project: ___
+              source:
+                repoURL: ___
+                targetRevision: ___
+                path: ___
+      video: {"id": "MeU5_k9ssrs", "t": 494}
+      solution: |
+        apiVersion: argoproj.io/v1alpha1
+        kind: Application
+        metadata: {name: helm-guestbook, namespace: argocd}
+        spec:
+          project: default
+          source:
+            repoURL: https://github.com/argoproj/argocd-example-apps.git
+            targetRevision: HEAD
+            path: helm-guestbook
+            helm:
+              parameters:
+              - {name: replicaCount, value: "2"}
+          destination:
+            server: https://kubernetes.default.svc
+            namespace: lab23-helm
+          syncPolicy:
+            automated: {selfHeal: true, prune: true}
+            syncOptions: ["CreateNamespace=true"]
+    - id: 9
+      phase: "Troubleshooting"
+      type: "multiple_choice"
+      question: "בצנרת CI/CD מלאה עם GitOps, איך גרסה חדשה של הקוד מגיעה לקלאסטר?"
+      options:
+        - "המפתח מריץ kubectl set image"
+        - "ה-CI בונה Image עם tag חדש, דוחף ל-Registry, ומעדכן את ה-tag ב-repo של ה-manifests (commit). ArgoCD רואה את השינוי ומסנכרן"
+        - "ArgoCD בונה את ה-Image"
+        - "Kubernetes מושך את ה-latest כל דקה"
+      correct_answer: "ה-CI בונה Image עם tag חדש, דוחף ל-Registry, ומעדכן את ה-tag ב-repo של ה-manifests (commit). ArgoCD רואה את השינוי ומסנכרן"
+      hints:
+        - "CI בונה, CD מסנכרן"
+      video: {"id": "MeU5_k9ssrs", "t": 540}
+      solution: |
+        # CI = Jenkins / GitLab CI / GitHub Actions: test, build, push, bump tag
+        # CD = ArgoCD: pull + sync
+    - id: 10
+      phase: "Declarative"
+      type: "action_check"
+      optional: true
+      question: "בונוס (דורש חשבון GitHub): עשה fork ל-argocd-example-apps, שנה את guestbook לפנות ל-fork שלך, ושנה ב-fork את replicas ב-guestbook/guestbook-ui-deployment.yaml ל-3 (commit דרך האתר של GitHub). ArgoCD יעדכן לבד תוך עד 3 דקות."
+      validation_script: |
+        ! kubectl -n argocd get application guestbook -o jsonpath='{.spec.source.repoURL}' | grep -q '/argoproj/' &&
+        [ "$(kubectl -n lab23 get deploy guestbook-ui -o jsonpath='{.spec.replicas}')" = "3" ]
+      hints:
+        - "ArgoCD בודק את ה-repo כל 3 דקות"
+      solution: |
+        kubectl -n argocd edit application guestbook    # spec.source.repoURL -> https://github.com/YOUR_USER/argocd-example-apps.git
+        # ב-GitHub: ערוך guestbook/guestbook-ui-deployment.yaml -> replicas: 3 -> Commit
+    - id: 11
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ב-Application אין סנכרון אוטומטי. עשית commit ב-Git ששינה את replicas מ-1 ל-3. מה תראה?"
+      options:
+        - "הקלאסטר יעבור מיד ל-3"
+        - "ArgoCD יבטל את ה-commit"
+        - "ArgoCD יציג OutOfSync, והקלאסטר יישאר עם 1"
+        - "ArgoCD ימחק את ה-Deployment"
+      correct_answer: "ArgoCD יציג OutOfSync, והקלאסטר יישאר עם 1"
+      hints:
+        - "ArgoCD מזהה הבדל. מי מאשר לו לפעול?"
+      solution: |
+        # בלי סנכרון אוטומטי ArgoCD רק מדווח על ההבדל, ומחכה ללחיצה על SYNC.
+    - id: 12
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "גרסה תקולה עלתה דרך Git, ו-selfHeal פעיל. מישהו הריץ kubectl rollout undo כדי לחזור אחורה. מה יקרה?"
+      options:
+        - "ArgoCD יחזיר את הגרסה התקולה"
+        - "הגרסה הישנה תישאר"
+        - "ה-commit התקול יימחק מ-Git"
+        - "ArgoCD יכבה את selfHeal"
+      correct_answer: "ArgoCD יחזיר את הגרסה התקולה"
+      hints:
+        - "מה כתוב כרגע ב-Git?"
+      video: {id: "MeU5_k9ssrs", t: 2300}
+      solution: |
+        # מבחינת ArgoCD, ה-undo הוא סטייה מ-Git. את החזרה אחורה עושים ב-Git, עם git revert.
+    - id: 13
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "סנכרון אוטומטי פעיל, אבל בלי prune. מחקת מה-repo קובץ של Service. מה יקרה ל-Service בקלאסטר?"
+      options:
+        - "יימחק מיד"
+        - "יופעל מחדש"
+        - "יחזור לתוך ה-repo"
+        - "יישאר בקלאסטר"
+      correct_answer: "יישאר בקלאסטר"
+      hints:
+        - "איזו הגדרה מרשה ל-ArgoCD למחוק?"
+      learn: "prune: true מרשה ל-ArgoCD למחוק מהקלאסטר משאבים שהוסרו מ-Git. כברירת מחדל זה כבוי, מטעמי זהירות."
+      video: {id: "MeU5_k9ssrs", t: 2280}
+      solution: |
+        # בלי prune, ArgoCD לא מוחק משאבים. ה-Application יופיע כ-OutOfSync, וה-Service יישאר.
+    - id: 14
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "עשית commit עם tag של Image שלא קיים, וסנכרון אוטומטי פעיל. מה יציג ArgoCD?"
+      options:
+        - "OutOfSync ו-Healthy"
+        - "Synced, אבל לא Healthy"
+        - "Synced ו-Healthy"
+        - "הוא יסרב לסנכרן"
+      correct_answer: "Synced, אבל לא Healthy"
+      hints:
+        - "Synced ו-Healthy עונים על שתי שאלות שונות"
+      solution: |
+        # Synced = הקלאסטר זהה ל-Git. Health = האפליקציה באמת עובדת. כאן היא תהיה Progressing, ואחרי זמן Degraded.
+  cleanup_commands:
+    - "kubectl -n argocd delete application guestbook helm-guestbook --ignore-not-found"
+    - "kubectl delete namespace lab23 lab23-helm --ignore-not-found --wait=false"
+    - "echo 'ArgoCD left installed. To remove: kubectl delete namespace argocd'"

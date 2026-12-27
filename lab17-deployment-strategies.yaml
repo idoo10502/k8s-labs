@@ -1,0 +1,469 @@
+# מבוסס על: Roadmap 19:32 (Rolling, Blue-Green, Canary). אין לנאנה סרטון ייעודי. Canary עם אחוזים מדויקים: Lab 24 (Istio)
+lab:
+  title: "Lab 17: אסטרטגיות פריסה - Rolling Update, Rollback, Blue-Green ו-Canary"
+  difficulty: "Intermediate"
+  estimated_time_minutes: 55
+  source_videos: ["Roadmap 19:32", "Docs: Deployments"]
+  helpers: |
+    https://youtu.be/S8eX0MxfnB4?t=1172   (Nana - Roadmap, מסלול מפתח)
+    https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-update-deployment
+    בדיקה מהירה של איזו גרסה עונה (מריץ 10 בקשות):
+    kubectl -n lab17 exec client -- sh -c 'for i in $(seq 10); do curl -s SERVICE_NAME; done'
+  initial_environment:
+    description: "namespace ריק בשם lab17 ו-Pod בשם client (עם curl) לבדיקות. האפליקציה היא hashicorp/http-echo שמחזירה את הטקסט שמקבלת ב--text, כך שקל לראות איזו גרסה עונה."
+    setup_commands:
+      - "kubectl create namespace lab17"
+      - "kubectl -n lab17 run client --image=curlimages/curl:8.10.1 --command -- sleep 36000"
+  tasks:
+    - id: 1
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "מה ההבדל בין strategy מסוג Recreate ל-RollingUpdate?"
+      options:
+        - "Recreate מוחק את כל ה-Pods הישנים ואז יוצר חדשים (יש downtime). RollingUpdate מחליף בהדרגה (בלי downtime)"
+        - "Recreate יוצר Deployment חדש. RollingUpdate עורך את הקיים"
+        - "אין הבדל בפועל"
+        - "RollingUpdate עובד רק עם StatefulSet"
+      correct_answer: "Recreate מוחק את כל ה-Pods הישנים ואז יוצר חדשים (יש downtime). RollingUpdate מחליף בהדרגה (בלי downtime)"
+      hints:
+        - "אחת מוחקת הכל קודם, השנייה מחליפה בהדרגה"
+      learn: "אסטרטגיות פריסה: Recreate = מוחקים הכל ויוצרים חדש (יש downtime). RollingUpdate (ברירת מחדל) = מחליפים בהדרגה לפי maxSurge ו-maxUnavailable. Blue-Green = שתי סביבות מלאות ומעבר מיידי ב-selector. Canary = גרסה חדשה מקבלת חלק קטן מהתעבורה."
+      video: {id: "S8eX0MxfnB4", t: 1297}
+      solution: |
+        # RollingUpdate היא ברירת המחדל. Recreate מתאים כששתי גרסאות לא יכולות לרוץ ביחד (למשל schema של DB)
+    - id: 2
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ב-Deployment עם 4 רפליקות, maxSurge=1 ו-maxUnavailable=0. מה זה אומר בזמן עדכון?"
+      options:
+        - "עד 5 Pods ביחד, ואף פעם לא פחות מ-4 Pods זמינים"
+        - "עד 4 Pods, ומותר שאחד ייפול"
+        - "כל ה-Pods מוחלפים בבת אחת"
+        - "העדכון ייכשל כי maxUnavailable חייב להיות גדול מ-0"
+      correct_answer: "עד 5 Pods ביחד, ואף פעם לא פחות מ-4 Pods זמינים"
+      hints:
+        - "surge = מעל replicas, unavailable = מתחת ל-replicas"
+      solution: |
+        # maxSurge: כמה Pods מותר להוסיף מעל replicas
+        # maxUnavailable: כמה Pods מותר שיהיו לא זמינים. 0 = הכי בטוח, אבל צריך מקום ל-Pod נוסף
+    - id: 3
+      phase: "Declarative"
+      type: "action_check"
+      question: "כתוב shop.yaml: Deployment בשם shop (4 רפליקות) שמחזיר v1, עם RollingUpdate בטוח ו-readinessProbe, ו-Service בשם shop. החל אותו."
+      specs:
+        - "Deployment: shop, replicas 4, labels app=shop"
+        - "container name: app, image hashicorp/http-echo:1.0, args [\"-text=v1\"], port 5678"
+        - "strategy: RollingUpdate, maxSurge 1, maxUnavailable 0"
+        - "readinessProbe: tcpSocket port 5678"
+        - "Service: shop, port 80 -> targetPort 5678"
+      validation_script: |
+        s=$(kubectl -n lab17 get deploy shop -o jsonpath='{.spec.strategy.rollingUpdate.maxSurge}{"|"}{.spec.strategy.rollingUpdate.maxUnavailable}')
+        [ "$s" = "1|0" ] &&
+        kubectl -n lab17 rollout status deploy/shop --timeout=90s &&
+        kubectl -n lab17 exec client -- curl -s -m 3 shop | grep -qx v1
+      hints:
+        - |
+            strategy נמצא תחת spec, ליד replicas
+            שלד:
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              replicas: ___
+              strategy:
+                type: ___
+                rollingUpdate:
+                  maxSurge: ___
+                  maxUnavailable: ___
+              selector:
+                matchLabels:
+                  app: ___
+              template:
+                metadata:
+                  labels:
+                    app: ___
+                spec:
+                  containers:
+                  - name: ___
+                    image: ___
+                    args:
+                    - ___
+                    ports:
+                    - containerPort: ___
+                    readinessProbe:
+                      tcpSocket:
+                        port: ___
+                      periodSeconds: ___
+            ---
+            apiVersion: v1
+            kind: Service
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              selector:
+                app: ___
+              ports:
+              - port: ___
+                targetPort: ___
+      solution: |
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: shop, namespace: lab17}
+        spec:
+          replicas: 4
+          strategy:
+            type: RollingUpdate
+            rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+          selector: {matchLabels: {app: shop}}
+          template:
+            metadata: {labels: {app: shop}}
+            spec:
+              containers:
+              - name: app
+                image: hashicorp/http-echo:1.0
+                args: ["-text=v1"]
+                ports: [{containerPort: 5678}]
+                readinessProbe:
+                  tcpSocket: {port: 5678}
+                  periodSeconds: 2
+        ---
+        apiVersion: v1
+        kind: Service
+        metadata: {name: shop, namespace: lab17}
+        spec:
+          selector: {app: shop}
+          ports: [{port: 80, targetPort: 5678}]
+    - id: 4
+      phase: "Declarative"
+      type: "action_check"
+      question: "שנה בקובץ את הטקסט ל-v2, החל, וצפה ב-rollout. בזמן ה-rollout אפשר להריץ את לולאת ה-curl מהעזרים ולראות v1 ו-v2 מתערבבים."
+      specs: ["args: [\"-text=v2\"]"]
+      validation_script: |
+        kubectl -n lab17 rollout status deploy/shop --timeout=90s &&
+        out=$(kubectl -n lab17 exec client -- sh -c 'for i in $(seq 10); do curl -s -m 3 shop; done') &&
+        echo "$out" | grep -qx v2 && ! echo "$out" | grep -qx v1
+      hints:
+        - "שנה args ל-v2 והחל"
+      learn: "kubectl rollout status מחכה לסיום העדכון. rollout history מציג revisions. כל שינוי ב-template יוצר ReplicaSet חדש."
+      solution: |
+        # args: ["-text=v2"]
+        kubectl apply -f shop.yaml
+        kubectl -n lab17 rollout status deploy/shop
+        kubectl -n lab17 rollout history deploy/shop
+    - id: 5
+      phase: "Imperative"
+      type: "action_check"
+      question: "התברר ש-v2 שבור. חזור לגרסה הקודמת עם פקודת rollout אחת."
+      validation_script: |
+        kubectl -n lab17 rollout status deploy/shop --timeout=90s &&
+        out=$(kubectl -n lab17 exec client -- sh -c 'for i in $(seq 10); do curl -s -m 3 shop; done') &&
+        echo "$out" | grep -qx v1 && ! echo "$out" | grep -qx v2
+      hints:
+        - "rollout יודע לחזור אחורה"
+      learn: "kubectl rollout undo deploy/NAME מחזיר את ה-Deployment ל-revision הקודם (ה-ReplicaSet הישן עולה שוב)."
+      solution: |
+        kubectl -n lab17 rollout undo deploy/shop
+        # לגרסה ספציפית: kubectl -n lab17 rollout undo deploy/shop --to-revision=1
+    - id: 6
+      phase: "Troubleshooting"
+      type: "action_check"
+      question: "מוזרקת תקלה: מישהו עדכן את shop ל-Image שלא קיים. בדוק שהאתר עדיין עונה (למה?), ואז החזר את ה-Deployment למצב תקין."
+      pre_task_commands:
+        - "kubectl -n lab17 set image deploy/shop app=hashicorp/http-echo:9.9-broken"
+      validation_script: |
+        [ "$(kubectl -n lab17 get deploy shop -o jsonpath='{.spec.template.spec.containers[0].image}')" = "hashicorp/http-echo:1.0" ] &&
+        kubectl -n lab17 rollout status deploy/shop --timeout=90s &&
+        [ "$(kubectl -n lab17 get deploy shop -o jsonpath='{.status.readyReplicas}')" = "4" ]
+      hints:
+        - "למה האתר עדיין עונה? מה maxUnavailable?"
+      solution: |
+        kubectl -n lab17 get pods            # Pod חדש אחד ב-ImagePullBackOff, 4 ישנים ממשיכים לעבוד
+        kubectl -n lab17 rollout undo deploy/shop
+    - id: 7
+      phase: "Declarative"
+      type: "action_check"
+      question: "Blue-Green: צור שני Deployments, blue ו-green (2 רפליקות כל אחד, מחזירים blue או green), ו-Service בשם bg שמפנה כרגע רק ל-blue."
+      specs:
+        - "Deployment blue: labels app=bg, version=blue, args [\"-text=blue\"]"
+        - "Deployment green: labels app=bg, version=green, args [\"-text=green\"]"
+        - "image: hashicorp/http-echo:1.0, port 5678"
+        - "Service bg: selector app=bg, version=blue, port 80 -> 5678"
+      validation_script: |
+        kubectl -n lab17 rollout status deploy/blue --timeout=60s &&
+        kubectl -n lab17 rollout status deploy/green --timeout=60s &&
+        out=$(kubectl -n lab17 exec client -- sh -c 'for i in $(seq 10); do curl -s -m 3 bg; done') &&
+        echo "$out" | grep -qx blue && ! echo "$out" | grep -qx green
+      hints:
+        - |
+            שני Deployments עם label משותף ו-label של גרסה
+            שלד:
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              replicas: ___
+              selector:
+                matchLabels:
+                  app: ___
+                  version: ___
+              template:
+                metadata:
+                  labels:
+                    app: ___
+                    version: ___
+                spec:
+                  containers:
+                  - name: ___
+                    image: ___
+                    args:
+                    - ___
+                    ports:
+                    - containerPort: ___
+            ---
+            apiVersion: v1
+            kind: Service
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              selector:
+                app: ___
+                version: ___
+              ports:
+              - port: ___
+                targetPort: ___
+      solution: |
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: blue, namespace: lab17}
+        spec:
+          replicas: 2
+          selector: {matchLabels: {app: bg, version: blue}}
+          template:
+            metadata: {labels: {app: bg, version: blue}}
+            spec:
+              containers:
+              - name: app
+                image: hashicorp/http-echo:1.0
+                args: ["-text=blue"]
+                ports: [{containerPort: 5678}]
+        ---
+        # green: אותו דבר עם version: green ו--text=green
+        ---
+        apiVersion: v1
+        kind: Service
+        metadata: {name: bg, namespace: lab17}
+        spec:
+          selector: {app: bg, version: blue}
+          ports: [{port: 80, targetPort: 5678}]
+    - id: 8
+      phase: "Imperative"
+      type: "action_check"
+      question: "בצע את המעבר: העבר את כל התעבורה של bg ל-green בפקודה אחת."
+      validation_script: |
+        out=$(kubectl -n lab17 exec client -- sh -c 'for i in $(seq 10); do curl -s -m 3 bg; done') &&
+        echo "$out" | grep -qx green && ! echo "$out" | grep -qx blue
+      hints:
+        - "המעבר = שינוי selector ב-Service"
+      solution: |
+        kubectl -n lab17 edit svc bg     # selector: version: blue -> green
+        # Rollback = אותו שינוי חזרה ל-blue. מיידי, בלי לחכות ל-rollout
+    - id: 9
+      phase: "Imperative"
+      type: "multiple_choice"
+      question: "מה החיסרון העיקרי של Blue-Green?"
+      options: ["אין אפשרות rollback", "צריך פי 2 משאבים, כי שתי הסביבות רצות במלואן", "יש downtime בזמן המעבר", "לא עובד עם Services"]
+      correct_answer: "צריך פי 2 משאבים, כי שתי הסביבות רצות במלואן"
+      hints:
+        - "כמה Pods רצים כשגם blue וגם green פעילים?"
+      solution: |
+        # יתרונות: מעבר ו-rollback מיידיים, בדיקה של green לפני שמעבירים אליו תעבורה
+        # חיסרון: עלות כפולה. וגם: כל המשתמשים עוברים ביחד (בניגוד ל-Canary)
+    - id: 10
+      phase: "Declarative"
+      type: "action_check"
+      question: "Canary: צור Deployment בשם stable (4 רפליקות, מחזיר stable) ו-Deployment בשם canary (רפליקה אחת, מחזיר canary), שניהם עם label app=web. צור Service בשם web שמפנה לשניהם, כך שכ-20% מהבקשות יגיעו ל-canary."
+      specs:
+        - "stable: replicas 4, labels app=web, track=stable, args [\"-text=stable\"]"
+        - "canary: replicas 1, labels app=web, track=canary, args [\"-text=canary\"]"
+        - "Service web: selector app=web בלבד, port 80 -> 5678"
+      validation_script: |
+        [ "$(kubectl -n lab17 get endpoints web -o jsonpath='{.subsets[0].addresses[*].ip}' | wc -w)" -eq 5 ] &&
+        out=$(kubectl -n lab17 exec client -- sh -c 'for i in $(seq 40); do curl -s -m 3 web; echo; done') &&
+        echo "$out" | grep -qx canary && echo "$out" | grep -qx stable
+      hints:
+        - |
+            Service מאזן בין כל ה-Pods שתואמים ל-selector
+            שלד:
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              replicas: ___
+              selector:
+                matchLabels:
+                  app: ___
+                  track: ___
+              template:
+                metadata:
+                  labels:
+                    app: ___
+                    track: ___
+                spec:
+                  containers:
+                  - name: ___
+                    image: ___
+                    args:
+                    - ___
+                    ports:
+                    - containerPort: ___
+            ---
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              replicas: ___
+              selector:
+                matchLabels:
+                  app: ___
+                  track: ___
+              template:
+                metadata:
+                  labels:
+                    app: ___
+                    track: ___
+                spec:
+                  containers:
+                  - name: ___
+                    image: ___
+                    args:
+                    - ___
+                    ports:
+                    - containerPort: ___
+            ---
+            apiVersion: v1
+            kind: Service
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              selector:
+                app: ___
+              ports:
+              - port: ___
+                targetPort: ___
+      solution: |
+        notepad stable.yaml
+
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: stable, namespace: lab17}
+        spec:
+          replicas: 4
+          selector: {matchLabels: {app: web, track: stable}}
+          template:
+            metadata: {labels: {app: web, track: stable}}
+            spec:
+              containers: [{name: app, image: "hashicorp/http-echo:1.0", args: ["-text=stable"], ports: [{containerPort: 5678}]}]
+        ---
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: canary, namespace: lab17}
+        spec:
+          replicas: 1
+          selector: {matchLabels: {app: web, track: canary}}
+          template:
+            metadata: {labels: {app: web, track: canary}}
+            spec:
+              containers: [{name: app, image: "hashicorp/http-echo:1.0", args: ["-text=canary"], ports: [{containerPort: 5678}]}]
+        ---
+        apiVersion: v1
+        kind: Service
+        metadata: {name: web, namespace: lab17}
+        spec:
+          selector: {app: web}
+          ports: [{port: 80, targetPort: 5678}]
+
+        kubectl apply -f stable.yaml
+        kubectl -n lab17 get endpoints web      # 5 כתובות
+    - id: 11
+      phase: "Troubleshooting"
+      type: "multiple_choice"
+      question: "רוצים לשלוח בדיוק 1% מהתעבורה ל-canary. למה זה קשה עם Service רגיל, ומה הפתרון?"
+      options:
+        - "אי אפשר בשום דרך ב-Kubernetes"
+        - "Service מחלק לפי מספר Pods, אז 1% דורש 99 Pods של stable. פתרון: Service Mesh (Istio) או Argo Rollouts שמחלקים לפי משקל"
+        - "צריך להגדיר sessionAffinity"
+        - "צריך LoadBalancer במקום ClusterIP"
+      correct_answer: "Service מחלק לפי מספר Pods, אז 1% דורש 99 Pods של stable. פתרון: Service Mesh (Istio) או Argo Rollouts שמחלקים לפי משקל"
+      hints:
+        - "Service מחלק לפי מספר Pods. כמה Pods צריך ל-1%?"
+      solution: |
+        # Istio VirtualService: weight 99 / 1, בלי קשר למספר ה-Pods
+    - id: 12
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ל-Deployment 4 רפליקות, maxSurge: 1 ו-maxUnavailable: 0. עדכנת ל-Image שלא קיים. מה תראה ב-kubectl get pods?"
+      options:
+        - "4 Pods ב-ImagePullBackOff"
+        - "4 Pods ישנים ב-Running ואחד חדש ב-ImagePullBackOff"
+        - "3 ישנים ב-Running ואחד ב-ImagePullBackOff"
+        - "אין Pods בכלל"
+      correct_answer: "4 Pods ישנים ב-Running ואחד חדש ב-ImagePullBackOff"
+      hints:
+        - "מתי מותר למחוק Pod ישן?"
+      solution: |
+        # ה-Pod החדש לא נהיה Ready, ולכן אסור למחוק ישנים. האתר ממשיך לעבוד וה-rollout תקוע.
+    - id: 13
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "שדרגת מ-v1 ל-v2, ואז הרצת kubectl rollout undo פעמיים ברצף, וחיכית לסיום אחרי כל פעם. איזו גרסה רצה עכשיו?"
+      options:
+        - "v1"
+        - "אין Pods"
+        - "שגיאה, אין לאן לחזור"
+        - "v2"
+      correct_answer: "v2"
+      hints:
+        - "מהי ה\"גרסה הקודמת\" אחרי ה-undo הראשון?"
+      solution: |
+        # ה-undo הראשון החזיר ל-v1, ואז הגרסה הקודמת היא v2. ה-undo השני חוזר אליה.
+    - id: 14
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ב-Blue-Green שינית את ה-selector של ה-Service מ-blue ל-gren (שגיאת כתיב). ה-Pods של blue ושל green רצים. מה יקרה לאתר?"
+      options:
+        - "הוא יפסיק לענות, כי ל-Service אין Endpoints"
+        - "הוא יישאר על blue"
+        - "הוא יעבור ל-green"
+        - "kubectl יתריע על label לא קיים"
+      correct_answer: "הוא יפסיק לענות, כי ל-Service אין Endpoints"
+      hints:
+        - "כמה Pods מתאימים ל-selector החדש?"
+      solution: |
+        # selector שלא מתאים לאף Pod הוא חוקי, ולכן אין שגיאה. בודקים Endpoints מיד אחרי מעבר.
+    - id: 15
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ב-Canary יש 4 Pods של stable ו-Pod אחד של canary מאחורי אותו Service. מישהו הקטין את stable ל-Pod אחד. כמה מהתעבורה תגיע עכשיו ל-canary?"
+      options:
+        - "כ-20%"
+        - "כ-25%"
+        - "כ-50%"
+        - "0%"
+      correct_answer: "כ-50%"
+      hints:
+        - "ה-Service מחלק לפי מספר ה-Pods"
+      solution: |
+        # נשארו שני Pods, אחד מכל גרסה, ולכן בערך חצי. ב-Canary כזה האחוז משתנה בכל שינוי של מספר הרפליקות.
+  cleanup_commands:
+    - "kubectl delete namespace lab17 --wait=false"

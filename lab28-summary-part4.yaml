@@ -1,0 +1,337 @@
+# מעבדת סיכום לחלק 4 (מעבדות 18-22): רשת, הרשאות ו-CRD באותה מערכת
+lab:
+  title: "Lab 28: סיכום חלק 4 - לנעול מערכת: DNS, Network Policies, RBAC ו-CRD"
+  difficulty: "Advanced"
+  estimated_time_minutes: 55
+  initial_environment:
+    description: "צריך Minikube עם Calico (כמו ב-Lab 18). ב-sum4 רצים frontend, backend ו-db (nginx), וב-sum4-ext רץ Pod בשם outsider. המטרה: לנעול את התעבורה, לתת הרשאות מינימליות ולהוסיף סוג משאב חדש."
+    setup_commands:
+      - "kubectl create namespace sum4"
+      - "kubectl create namespace sum4-ext"
+      - |
+        for a in frontend backend db; do
+          kubectl -n sum4 create deployment $a --image=nginx:1.25
+          kubectl -n sum4 expose deployment $a --port=80
+        done
+      - "kubectl -n sum4 rollout status deploy/frontend deploy/backend deploy/db --timeout=180s"
+      - "kubectl -n sum4-ext run outsider --image=curlimages/curl:8.10.1 --command -- sleep 36000"
+  helpers: |
+    # בדיקת גישה (curl מתוך Pod). 000 = חסום:
+    kubectl -n sum4 exec deploy/frontend -- curl -s -o /dev/null -w "%{http_code}\n" -m 3 backend
+    kubectl -n sum4-ext exec outsider -- curl -s -o /dev/null -w "%{http_code}\n" -m 3 backend.sum4
+  tasks:
+    - id: 1
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "מתוך outsider ב-sum4-ext, איזו כתובת תגיע ל-Service בשם backend?"
+      options: ["backend", "backend.sum4", "sum4.backend", "backend.sum4-ext"]
+      correct_answer: "backend.sum4"
+      hints:
+        - "השם הקצר מחופש לפי ה-namespace של מי ששואל (Lab 18 משימה 3)"
+      solution: |
+        kubectl -n sum4-ext exec outsider -- curl -s -m 3 backend.sum4 | head -3
+    - id: 2
+      phase: "Declarative"
+      type: "action_check"
+      question: "צור NetworkPolicy בשם default-deny ב-sum4 שחוסם כל תעבורה נכנסת לכל ה-Pods."
+      validation_script: |
+        [ "$(kubectl -n sum4 get netpol default-deny -o jsonpath='{.spec.podSelector}')" = "{}" ] &&
+        ! kubectl -n sum4 exec deploy/frontend -- curl -s -m 3 backend >/dev/null
+      hints:
+        - |
+            podSelector ריק ו-policyTypes Ingress בלי כללים
+            שלד:
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              podSelector: ___
+              policyTypes:
+              - ___
+      solution: |
+        notepad default-deny.yaml
+
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata: {name: default-deny, namespace: sum4}
+        spec: {podSelector: {}, policyTypes: ["Ingress"]}
+
+        kubectl apply -f default-deny.yaml
+    - id: 3
+      phase: "Declarative"
+      type: "action_check"
+      question: "פתח שרשרת: frontend יכול לגשת ל-backend, ו-backend יכול לגשת ל-db (פורט 80). frontend לא יכול לגשת ל-db, ו-outsider לא מגיע לאף אחד. שמות: frontend-to-backend, backend-to-db."
+      validation_script: |
+        kubectl -n sum4 exec deploy/frontend -- curl -s -m 3 backend >/dev/null &&
+        kubectl -n sum4 exec deploy/backend -- curl -s -m 3 db >/dev/null &&
+        ! kubectl -n sum4 exec deploy/frontend -- curl -s -m 3 db >/dev/null &&
+        ! kubectl -n sum4-ext exec outsider -- curl -s -m 3 backend.sum4 >/dev/null
+      hints:
+        - |
+            שתי Policies, כל אחת על היעד (podSelector) עם from.podSelector של המקור. ל-Pods יש label app=NAME
+            שלד:
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              podSelector:
+                matchLabels:
+                  app: ___
+              policyTypes:
+              - ___
+              ingress:
+              - from:
+                - podSelector:
+                    matchLabels:
+                      app: ___
+                ports:
+                - port: ___
+            ---
+            apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              podSelector:
+                matchLabels:
+                  app: ___
+              policyTypes:
+              - ___
+              ingress:
+              - from:
+                - podSelector:
+                    matchLabels:
+                      app: ___
+                ports:
+                - port: ___
+      solution: |
+        notepad frontend-to-backend.yaml
+
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata: {name: frontend-to-backend, namespace: sum4}
+        spec:
+          podSelector: {matchLabels: {app: backend}}
+          policyTypes: ["Ingress"]
+          ingress: [{from: [{podSelector: {matchLabels: {app: frontend}}}], ports: [{port: 80}]}]
+        ---
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata: {name: backend-to-db, namespace: sum4}
+        spec:
+          podSelector: {matchLabels: {app: db}}
+          policyTypes: ["Ingress"]
+          ingress: [{from: [{podSelector: {matchLabels: {app: backend}}}], ports: [{port: 80}]}]
+
+        kubectl apply -f frontend-to-backend.yaml
+    - id: 4
+      phase: "Imperative"
+      type: "action_check"
+      question: "צור ServiceAccount בשם auditor ב-sum4 שיכול רק לקרוא (get, list, watch) Pods ו-Services ב-sum4. שמות: Role auditor-read, RoleBinding auditor-read."
+      validation_script: |
+        SA=system:serviceaccount:sum4:auditor
+        [ "$(kubectl auth can-i list pods -n sum4 --as=$SA)" = "yes" ] &&
+        [ "$(kubectl auth can-i get services -n sum4 --as=$SA)" = "yes" ] &&
+        [ "$(kubectl auth can-i delete pods -n sum4 --as=$SA)" = "no" ] &&
+        [ "$(kubectl auth can-i get secrets -n sum4 --as=$SA)" = "no" ] &&
+        [ "$(kubectl auth can-i list pods -n sum4-ext --as=$SA)" = "no" ]
+      hints:
+        - "create serviceaccount, create role (אפשר כמה resources מופרדים בפסיק), create rolebinding"
+      solution: |
+        kubectl -n sum4 create serviceaccount auditor
+        kubectl -n sum4 create role auditor-read --verb=get,list,watch --resource=pods,services
+        kubectl -n sum4 create rolebinding auditor-read --role=auditor-read --serviceaccount=sum4:auditor
+    - id: 5
+      phase: "Imperative"
+      type: "action_check"
+      question: "auditor צריך גם לראות את רשימת ה-namespaces בקלאסטר. שמות: ClusterRole ns-viewer, ClusterRoleBinding auditor-ns-viewer."
+      validation_script: |
+        [ "$(kubectl auth can-i list namespaces --as=system:serviceaccount:sum4:auditor)" = "yes" ] &&
+        [ "$(kubectl auth can-i delete namespaces --as=system:serviceaccount:sum4:auditor)" = "no" ]
+      hints:
+        - "namespaces הם משאב בלי namespace, אז Role רגיל לא יעזור"
+      solution: |
+        kubectl create clusterrole ns-viewer --verb=get,list,watch --resource=namespaces
+        kubectl create clusterrolebinding auditor-ns-viewer --clusterrole=ns-viewer --serviceaccount=sum4:auditor
+    - id: 6
+      phase: "Troubleshooting"
+      type: "action_check"
+      pre_task_commands:
+        - |
+          cat <<'YAML' | kubectl apply -f -
+          apiVersion: networking.k8s.io/v1
+          kind: NetworkPolicy
+          metadata: {name: allow-ext-to-frontend, namespace: sum4}
+          spec:
+            podSelector: {matchLabels: {app: frontend}}
+            policyTypes: ["Ingress"]
+            ingress: [{from: [{namespaceSelector: {matchLabels: {team: ext}}}], ports: [{port: 80}]}]
+          YAML
+      question: "מוזרקת תקלה: נוספה Policy בשם allow-ext-to-frontend שאמורה לתת ל-outsider (ב-sum4-ext) לגשת ל-frontend, אבל זה לא עובד. תקן בלי לשנות את ה-Policy."
+      validation_script: |
+        kubectl -n sum4-ext exec outsider -- curl -s -m 3 frontend.sum4 >/dev/null &&
+        [ "$(kubectl get netpol -n sum4 allow-ext-to-frontend -o jsonpath='{.spec.ingress[0].from[0].namespaceSelector.matchLabels.team}')" = "ext" ]
+      hints:
+        - "namespaceSelector בוחר namespaces לפי label. האם ל-sum4-ext יש את ה-label הזה?"
+      learn: "kubectl label namespace NAME KEY=VALUE מוסיף label ל-namespace (כמו שעשית עם istio-injection ב-Lab 24)."
+      solution: |
+        kubectl get ns sum4-ext --show-labels           # חסר label בשם team=ext
+        kubectl -n sum4 describe networkpolicy allow-ext-to-frontend   # namespaceSelector: team=ext
+        kubectl label namespace sum4-ext team=ext
+    - id: 7
+      phase: "Declarative"
+      type: "action_check"
+      question: "הוסף סוג משאב חדש: CRD בשם tickets.sum4.example.com (kind Ticket, ברמת namespace) עם spec.title (string, חובה) ו-spec.priority (אחד מ: low, high). צור Ticket בשם t1 ב-sum4 עם priority high."
+      validation_script: |
+        kubectl wait --for=condition=Established crd/tickets.sum4.example.com --timeout=30s &&
+        [ "$(kubectl -n sum4 get ticket t1 -o jsonpath='{.spec.priority}')" = "high" ] &&
+        ! printf 'apiVersion: sum4.example.com/v1\nkind: Ticket\nmetadata: {name: bad, namespace: sum4}\nspec: {title: x, priority: urgent}\n' | kubectl apply --dry-run=server -f - >/dev/null 2>&1
+      hints:
+        - |
+            כמו Lab 21 משימה 3. ל-priority השתמש ב-enum
+            שלד:
+            apiVersion: apiextensions.k8s.io/v1
+            kind: CustomResourceDefinition
+            metadata:
+              name: ___
+            spec:
+              group: ___
+              scope: ___
+              names:
+                plural: ___
+                singular: ___
+                kind: Ticket
+              versions:
+              - name: ___
+                served: ___
+                storage: ___
+                schema:
+                  openAPIV3Schema:
+                    type: ___
+                    properties:
+                      spec:
+                        type: ___
+                        required:
+                        - ___
+                        properties:
+                          title:
+                            type: ___
+                          priority:
+                            type: ___
+                            enum:
+                            - ___
+            ---
+            apiVersion: sum4.example.com/v1
+            kind: Ticket
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              title: ___
+              priority: ___
+      learn: "enum ב-openAPIV3Schema מגביל שדה לרשימת ערכים. ה-API server דוחה כל אובייקט שלא עומד ב-schema, עוד לפני שהוא נשמר ב-etcd."
+      solution: |
+        notepad tickets.sum4.example.com.yaml
+
+        apiVersion: apiextensions.k8s.io/v1
+        kind: CustomResourceDefinition
+        metadata: {name: tickets.sum4.example.com}
+        spec:
+          group: sum4.example.com
+          scope: Namespaced
+          names: {plural: tickets, singular: ticket, kind: Ticket}
+          versions:
+          - name: v1
+            served: true
+            storage: true
+            schema:
+              openAPIV3Schema:
+                type: object
+                properties:
+                  spec:
+                    type: object
+                    required: [title]
+                    properties:
+                      title: {type: string}
+                      priority: {type: string, enum: [low, high]}
+
+        kubectl apply -f tickets.sum4.example.com.yaml
+        notepad t1.yaml
+
+        apiVersion: sum4.example.com/v1
+        kind: Ticket
+        metadata: {name: t1, namespace: sum4}
+        spec: {title: "Login is slow", priority: high}
+
+        kubectl apply -f t1.yaml
+    - id: 8
+      phase: "Troubleshooting"
+      type: "multiple_choice"
+      question: "auditor הוא Service Account. איך אפליקציה שרצה עם ה-SA הזה מזדהה מול ה-API server?"
+      options: ["עם שם משתמש וסיסמה", "עם Token שמותקן אוטומטית בתוך ה-Pod ב-/var/run/secrets/kubernetes.io/serviceaccount", "עם תעודת לקוח שהאדמין חתם", "בלי הזדהות"]
+      correct_answer: "עם Token שמותקן אוטומטית בתוך ה-Pod ב-/var/run/secrets/kubernetes.io/serviceaccount"
+      hints:
+        - "Lab 19 משימה 5"
+      solution: |
+        # Token (JWT) קצר-מועד שה-kubelet מסובב אוטומטית. תעודות = משתמשים אנושיים (Lab 19 משימה 7)
+    - id: 9
+      phase: "Troubleshooting"
+      type: "multiple_choice"
+      question: "רוצים לדעת אם frontend מחזיר שגיאות לאורך זמן, ולקבל התראה. מה הרכיבים הנכונים?"
+      options: ["kubectl logs כל כמה דקות", "Exporter או /metrics באפליקציה, ServiceMonitor ש-Prometheus אוסף, ו-PrometheusRule שמפעיל Alert דרך Alertmanager", "etcd snapshot", "NetworkPolicy"]
+      correct_answer: "Exporter או /metrics באפליקציה, ServiceMonitor ש-Prometheus אוסף, ו-PrometheusRule שמפעיל Alert דרך Alertmanager"
+      hints:
+        - "Lab 22: מי חושף, מי אוסף, ומי מתריע?"
+      solution: |
+        # nginx: nginx-prometheus-exporter כ-sidecar -> ServiceMonitor (label release) -> PrometheusRule -> Alertmanager
+    - id: 10
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ניסית ליצור Ticket עם priority: medium, כשב-CRD מותרים רק low ו-high. מה יקרה?"
+      options:
+        - "ייווצר עם medium"
+        - "ייווצר עם low"
+        - "ייווצר, אבל בלי priority"
+        - "ה-API ידחה אותו והוא לא יישמר"
+      correct_answer: "ה-API ידחה אותו והוא לא יישמר"
+      hints:
+        - "מתי נבדק ה-schema?"
+      solution: |
+        # ה-API server בודק מול ה-schema לפני השמירה ב-etcd, ומחזיר שגיאה עם הערכים המותרים.
+    - id: 11
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "אחרי שה-Policies פעילות, frontend מריץ curl -m 3 אל db. מה תראה?"
+      options:
+        - "404"
+        - "המתנה של 3 שניות ואז timeout"
+        - "Forbidden"
+        - "את דף הבית של nginx"
+      correct_answer: "המתנה של 3 שניות ואז timeout"
+      hints:
+        - "ה-Policy זורקת את הבקשה בשקט. מי יחזיר תשובה?"
+      solution: |
+        # Calico זורק את החבילות בלי להשיב, ולכן מחכים עד ה-timeout. הודעת Forbidden שייכת ל-RBAC, לא לרשת.
+    - id: 12
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "auditor מריץ kubectl get secrets -n sum4. ב-sum4 יש Secret אחד. מה הוא יקבל?"
+      options:
+        - "Forbidden"
+        - "את שם ה-Secret, בלי התוכן"
+        - "No resources found"
+        - "את ה-Secret המלא"
+      correct_answer: "Forbidden"
+      hints:
+        - "מה כתוב ב-Role בשם auditor-read?"
+      solution: |
+        # ב-Role יש רק Pods ו-Services. מה שלא הותר במפורש אסור, והתשובה היא שגיאה ולא רשימה ריקה.
+  cleanup_commands:
+    - "kubectl delete namespace sum4 sum4-ext"
+    - "kubectl delete crd tickets.sum4.example.com --ignore-not-found"
+    - "kubectl delete clusterrole ns-viewer --ignore-not-found; kubectl delete clusterrolebinding auditor-ns-viewer --ignore-not-found"

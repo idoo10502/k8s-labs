@@ -1,0 +1,385 @@
+# מבוסס על: Kubernetes Operator simply explained (ha3LjlD6g7g)
+lab:
+  title: "Lab 21: CRDs ו-Operators - בונים Operator קטן בעצמנו"
+  difficulty: "Advanced"
+  estimated_time_minutes: 60
+  source_videos: ["Operator explained"]
+  helpers: |
+    https://youtu.be/ha3LjlD6g7g   (Nana - Kubernetes Operator simply explained)
+    https://kubernetes.io/docs/concepts/extend-kubernetes/operator/
+
+    ---- operator.yaml (ה-Operator עצמו. שמור כקובץ והחל במשימה 5) ----
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata: {name: website-operator, namespace: lab21}
+    spec:
+      replicas: 1
+      selector: {matchLabels: {app: website-operator}}
+      template:
+        metadata: {labels: {app: website-operator}}
+        spec:
+          serviceAccountName: website-operator
+          containers:
+          - name: operator
+            image: alpine/k8s:1.35.11
+            command: ["/bin/sh", "-c"]
+            args:
+            - |
+              echo "website-operator started"
+              while true; do
+                for w in $(kubectl get websites -o jsonpath='{.items[*].metadata.name}'); do
+                  img=$(kubectl get website $w -o jsonpath='{.spec.image}')
+                  rep=$(kubectl get website $w -o jsonpath='{.spec.replicas}')
+                  uid=$(kubectl get website $w -o jsonpath='{.metadata.uid}')
+                  printf 'apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: %s\n  labels: {managed-by: website-operator}\n  ownerReferences:\n  - {apiVersion: labs.example.com/v1, kind: Website, name: %s, uid: %s}\nspec:\n  replicas: %s\n  selector: {matchLabels: {website: %s}}\n  template:\n    metadata: {labels: {website: %s}}\n    spec:\n      containers:\n      - {name: web, image: %s}\n' "$w" "$w" "$uid" "$rep" "$w" "$w" "$img" | kubectl apply -f - || echo "reconcile of $w FAILED"
+                done
+                sleep 10
+              done
+  initial_environment:
+    description: "namespace ריק בשם lab21. במהלך המעבדה תגדיר סוג משאב חדש (Website), ותריץ Operator שהופך כל Website ל-Deployment ושומר עליו."
+    setup_commands:
+      - "kubectl create namespace lab21"
+  tasks:
+    - id: 1
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "מה זה Operator?"
+      options:
+        - "משתמש אדמין בקלאסטר"
+        - "Controller שמכיר אפליקציה ספציפית: הוא מגדיר משאבים חדשים (CRD) ומריץ control loop שמביא את המצב בפועל למצב הרצוי, כולל פעולות day-2 כמו גיבוי ושדרוג"
+        - "סוג של Helm Chart"
+        - "כלי ניטור"
+      correct_answer: "Controller שמכיר אפליקציה ספציפית: הוא מגדיר משאבים חדשים (CRD) ומריץ control loop שמביא את המצב בפועל למצב הרצוי, כולל פעולות day-2 כמו גיבוי ושדרוג"
+      hints:
+        - "Operator מחליף אדם שמתפעל אפליקציה"
+      video: {id: "ha3LjlD6g7g", t: 58}
+      solution: |
+        # Operator = CRD (סוג משאב חדש) + Controller (לולאת observe -> diff -> act)
+        # דוגמאות: Prometheus Operator (Lab 12), MongoDB/Postgres Operators, cert-manager
+    - id: 2
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "מה ההבדל העיקרי בין Helm ל-Operator?"
+      options:
+        - "אין הבדל"
+        - "Helm מתקין (day-1) ואז מסיים. Operator ממשיך לרוץ בקלאסטר ומטפל באפליקציה לאורך זמן (day-2): תיקון, scaling, גיבוי"
+        - "Operator רק לאפליקציות stateless"
+        - "Helm רץ בתוך הקלאסטר ו-Operator רץ אצלך במחשב"
+      correct_answer: "Helm מתקין (day-1) ואז מסיים. Operator ממשיך לרוץ בקלאסטר ומטפל באפליקציה לאורך זמן (day-2): תיקון, scaling, גיבוי"
+      hints:
+        - "מה קורה אחרי helm install? מי ממשיך לטפל באפליקציה?"
+      learn: "Helm מתקין ומסיים (day-1). Operator ממשיך לרוץ ולטפל: שחזור, scaling, גיבוי, שדרוג (day-2). לעתים קרובות Helm מתקין את ה-Operator."
+      solution: |
+        # הרבה פעמים משתמשים בשניהם: Helm מתקין את ה-Operator, וה-Operator מנהל את האפליקציה
+    - id: 3
+      phase: "Declarative"
+      type: "action_check"
+      question: "כתוב crd.yaml שמגדיר סוג משאב חדש: Website בקבוצה labs.example.com, גרסה v1, ברמת namespace. ב-spec יש image (string, חובה) ו-replicas (integer בין 1 ל-5)."
+      specs:
+        - "name: websites.labs.example.com"
+        - "group: labs.example.com, version v1, scope Namespaced"
+        - "kind: Website, plural: websites, shortNames: [ws]"
+        - "schema: spec.image string required, spec.replicas integer minimum 1 maximum 5"
+      validation_script: |
+        kubectl wait --for=condition=Established crd/websites.labs.example.com --timeout=30s &&
+        [ "$(kubectl get crd websites.labs.example.com -o jsonpath='{.spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.replicas.maximum}')" = "5" ] &&
+        kubectl api-resources | grep -q '^websites'
+      hints:
+        - |
+            CRD מגדיר סוג משאב חדש עם schema
+            שלד:
+            apiVersion: apiextensions.k8s.io/v1
+            kind: CustomResourceDefinition
+            metadata:
+              name: ___
+            spec:
+              group: ___
+              scope: ___
+              names:
+                kind: Website
+                plural: ___
+                singular: ___
+                shortNames:
+                - ___
+              versions:
+              - name: ___
+                served: ___
+                storage: ___
+                schema:
+                  openAPIV3Schema:
+                    type: ___
+                    properties:
+                      spec:
+                        type: ___
+                        required:
+                        - ___
+                        properties:
+                          image:
+                            type: ___
+                          replicas:
+                            type: ___
+                            minimum: ___
+                            maximum: ___
+      learn: "CRD מוסיף ל-API סוג משאב חדש (כמו Website). openAPIV3Schema מגדיר אילו שדות מותרים, סוגים וטווחים (minimum/maximum)."
+      video: {"id": "ha3LjlD6g7g", "t": 408}
+      solution: |
+        apiVersion: apiextensions.k8s.io/v1
+        kind: CustomResourceDefinition
+        metadata: {name: websites.labs.example.com}
+        spec:
+          group: labs.example.com
+          scope: Namespaced
+          names: {kind: Website, plural: websites, singular: website, shortNames: [ws]}
+          versions:
+          - name: v1
+            served: true
+            storage: true
+            schema:
+              openAPIV3Schema:
+                type: object
+                properties:
+                  spec:
+                    type: object
+                    required: [image]
+                    properties:
+                      image: {type: string}
+                      replicas: {type: integer, minimum: 1, maximum: 5}
+    - id: 4
+      phase: "Declarative"
+      type: "action_check"
+      question: "צור Website בשם blog ב-lab21 (image nginx:1.25, replicas 2). אחר כך נסה ליצור Website עם replicas 10 ותראה מה קורה."
+      specs: ["kind: Website, name: blog", "image: nginx:1.25, replicas: 2"]
+      validation_script: |
+        [ "$(kubectl -n lab21 get website blog -o jsonpath='{.spec.replicas}')" = "2" ]
+      hints:
+        - |
+            Website נכתב כמו כל משאב, עם ה-apiVersion של ה-CRD
+            שלד:
+            apiVersion: labs.example.com/v1
+            kind: Website
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              image: ___
+              replicas: ___
+      solution: |
+        apiVersion: labs.example.com/v1
+        kind: Website
+        metadata: {name: blog, namespace: lab21}
+        spec:
+          image: nginx:1.25
+          replicas: 2
+        # kubectl -n lab21 get ws
+        # replicas: 10 -> The Website "x" is invalid: spec.replicas: Invalid value: 10: ... less than or equal to 5
+    - id: 5
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ה-Website בשם blog קיים. כמה Pods של nginx רצים עכשיו ב-lab21?"
+      options: ["2", "1", "0, כי אין עדיין Controller שמבין מה לעשות עם Website", "תלוי ב-Node"]
+      correct_answer: "0, כי אין עדיין Controller שמבין מה לעשות עם Website"
+      hints:
+        - "CRD לבד רק שומר נתונים"
+      solution: |
+        # CRD לבד זה רק "טבלה" חדשה ב-etcd. בלי Controller שום דבר לא קורה.
+    - id: 6
+      phase: "Imperative"
+      type: "action_check"
+      question: "ל-Operator צריך הרשאות. צור ServiceAccount בשם website-operator, Role בשם website-operator (get, list, watch על websites; get, list, create, update, patch על deployments) ו-RoleBinding. אחר כך החל את operator.yaml מהעזרים."
+      specs:
+        - "ServiceAccount: website-operator"
+        - "Role: website-operator. websites.labs.example.com: get,list,watch. deployments.apps: get,list,create,update,patch"
+        - "RoleBinding: website-operator"
+        - "Deployment: website-operator (מהעזרים)"
+      validation_script: |
+        SA=system:serviceaccount:lab21:website-operator
+        [ "$(kubectl auth can-i list websites.labs.example.com -n lab21 --as=$SA)" = "yes" ] &&
+        [ "$(kubectl auth can-i create deployments -n lab21 --as=$SA)" = "yes" ] &&
+        kubectl -n lab21 rollout status deploy/website-operator --timeout=120s &&
+        for i in $(seq 1 12); do
+          [ "$(kubectl -n lab21 get deploy blog -o jsonpath='{.status.readyReplicas}' 2>/dev/null)" = "2" ] && exit 0; sleep 5
+        done; echo "Deployment blog not ready"; exit 1
+      hints:
+        - |
+            שני rules: אחד ל-websites ואחד ל-deployments
+            שלד:
+            apiVersion: rbac.authorization.k8s.io/v1
+            kind: Role
+            metadata:
+              name: ___
+              namespace: ___
+            rules:
+            - apiGroups:
+              - ___
+              resources:
+              - ___
+              verbs:
+              - ___
+            - apiGroups:
+              - ___
+              resources:
+              - ___
+              verbs:
+              - ___
+      solution: |
+        kubectl -n lab21 create serviceaccount website-operator
+        notepad website-operator.yaml
+
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: Role
+        metadata: {name: website-operator, namespace: lab21}
+        rules:
+        - apiGroups: ["labs.example.com"]
+          resources: ["websites"]
+          verbs: ["get", "list", "watch"]
+        - apiGroups: ["apps"]
+          resources: ["deployments"]
+          verbs: ["get", "list", "create", "update", "patch"]
+
+        kubectl apply -f website-operator.yaml
+        kubectl -n lab21 create rolebinding website-operator --role=website-operator --serviceaccount=lab21:website-operator
+        kubectl apply -f operator.yaml
+        kubectl -n lab21 logs deploy/website-operator -f
+    - id: 7
+      phase: "Imperative"
+      type: "action_check"
+      question: "שנה את replicas של ה-Website בשם blog ל-3 (ב-Website, לא ב-Deployment). ה-Operator צריך לעדכן את ה-Deployment לבד."
+      validation_script: |
+        [ "$(kubectl -n lab21 get website blog -o jsonpath='{.spec.replicas}')" = "3" ] &&
+        for i in $(seq 1 12); do
+          [ "$(kubectl -n lab21 get deploy blog -o jsonpath='{.status.readyReplicas}')" = "3" ] && exit 0; sleep 5
+        done; exit 1
+      hints:
+        - "משנים את ה-Website, וה-Operator מעדכן"
+      solution: |
+        kubectl -n lab21 edit website blog      # spec.replicas: 3
+        kubectl -n lab21 get deploy blog -w
+    - id: 8
+      phase: "Imperative"
+      type: "action_check"
+      question: "בדיקת Self-Healing: מחק ידנית את ה-Deployment בשם blog וחכה. ה-Operator צריך ליצור אותו מחדש תוך כ-10 שניות."
+      validation_script: |
+        for i in $(seq 1 12); do
+          [ "$(kubectl -n lab21 get deploy blog -o jsonpath='{.status.readyReplicas}' 2>/dev/null)" = "3" ] && exit 0; sleep 5
+        done; exit 1
+      hints:
+        - "control loop משווה רצוי לקיים כל הזמן"
+      video: {id: "ha3LjlD6g7g", t: 101}
+      solution: |
+        kubectl -n lab21 delete deploy blog
+        kubectl -n lab21 get deploy -w
+        # זה ה-reconcile loop: המצב הרצוי (Website) מנצח את המצב בפועל
+    - id: 9
+      phase: "Imperative"
+      type: "action_check"
+      question: "מחק את ה-Website בשם blog. בזכות ownerReferences ש-Operator שם על ה-Deployment, ה-Garbage Collector של Kubernetes ימחק גם את ה-Deployment."
+      validation_script: |
+        ! kubectl -n lab21 get website blog 2>/dev/null &&
+        for i in $(seq 1 12); do
+          kubectl -n lab21 get deploy blog >/dev/null 2>&1 || exit 0; sleep 5
+        done; exit 1
+      hints:
+        - "ownerReferences מקשר בין אובייקטים"
+      learn: "ownerReferences: כשמוחקים את ה-owner, ה-Garbage Collector של Kubernetes מוחק את כל מה שבבעלותו. כך גם Deployment מוחק ReplicaSets."
+      solution: |
+        kubectl -n lab21 delete ws blog
+        kubectl -n lab21 get deploy
+    - id: 10
+      phase: "Troubleshooting"
+      type: "action_check"
+      question: "מוזרקת תקלה: נוצר Website בשם shop, אבל ה-Deployment שלו לא נוצר. בדוק את הלוגים של ה-Operator ותקן."
+      pre_task_commands:
+        - |
+          kubectl apply -f - <<'YAML'
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: Role
+          metadata: {name: website-operator, namespace: lab21}
+          rules:
+          - apiGroups: ["labs.example.com"]
+            resources: ["websites"]
+            verbs: ["get", "list", "watch"]
+          - apiGroups: ["apps"]
+            resources: ["deployments"]
+            verbs: ["get", "list"]
+          YAML
+        - |
+          kubectl apply -f - <<'YAML'
+          apiVersion: labs.example.com/v1
+          kind: Website
+          metadata: {name: shop, namespace: lab21}
+          spec: {image: nginx:1.25, replicas: 1}
+          YAML
+      validation_script: |
+        for i in $(seq 1 12); do
+          [ "$(kubectl -n lab21 get deploy shop -o jsonpath='{.status.readyReplicas}' 2>/dev/null)" = "1" ] && exit 0; sleep 5
+        done; exit 1
+      hints:
+        - "הלוגים של ה-Operator יגידו מה נכשל"
+      learn: "logs deploy/NAME מציג לוגים של Pod מתוך ה-Deployment בלי לחפש את שמו. --tail=20 = רק 20 השורות האחרונות."
+      solution: |
+        kubectl -n lab21 logs deploy/website-operator --tail=20   # ... is forbidden: cannot create resource "deployments"
+        kubectl -n lab21 get role website-operator -o yaml
+        kubectl -n lab21 edit role website-operator   # בכלל של deployments הוסף ל-verbs: create, update, patch
+    - id: 11
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "בקלאסטר שעוד לא החלת בו את crd.yaml, הרצת kubectl apply על קובץ עם kind: Website. מה יקרה?"
+      options:
+        - "ה-Website ייווצר ויחכה ל-CRD"
+        - "ייווצר Deployment"
+        - "ה-CRD ייווצר אוטומטית"
+        - "שגיאה: אין סוג כזה (no matches for kind)"
+      correct_answer: "שגיאה: אין סוג כזה (no matches for kind)"
+      hints:
+        - "מי מלמד את ה-API מה זה Website?"
+      video: {id: "ha3LjlD6g7g", t: 408}
+      solution: |
+        # ה-API מכיר רק סוגים מובנים או כאלה שהוגדרו ב-CRD. לכן קודם CRD ורק אחר כך האובייקט.
+    - id: 12
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ה-Operator מהמעבדה כבוי (0 רפליקות). שינית ב-Website בשם blog את replicas מ-2 ל-4. מה תראה ב-Deployment בשם blog?"
+      options:
+        - "4 רפליקות"
+        - "2 רפליקות"
+        - "0 רפליקות"
+        - "ה-Deployment נמחק"
+      correct_answer: "2 רפליקות"
+      hints:
+        - "מי מעביר את השינוי מה-Website ל-Deployment?"
+      video: {id: "ha3LjlD6g7g", t: 101}
+      solution: |
+        # ה-Website יתעדכן ב-API, אבל אף אחד לא פועל לפיו. כשה-Operator יחזור, הוא ישלים את השינוי.
+    - id: 13
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ה-Operator רץ, וב-Website בשם blog כתוב replicas: 2. הרצת kubectl scale deployment blog --replicas=5. מה תראה אחרי כחצי דקה?"
+      options:
+        - "2 רפליקות"
+        - "5 רפליקות"
+        - "7 רפליקות"
+        - "ה-Website השתנה ל-5"
+      correct_answer: "2 רפליקות"
+      hints:
+        - "מה מקור האמת של ה-Operator?"
+      video: {id: "ha3LjlD6g7g", t: 101}
+      solution: |
+        # כל 10 שניות ה-Operator מחיל שוב את מה שכתוב ב-Website. שינוי קבוע עושים ב-Website.
+    - id: 14
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "מחקת את ה-CRD בשם websites.labs.example.com, בזמן שקיימים שלושה אובייקטים מסוג Website. מה יקרה להם?"
+      options:
+        - "יישארו, אבל לקריאה בלבד"
+        - "יהפכו ל-ConfigMaps"
+        - "יימחקו גם הם"
+        - "המחיקה תיחסם, כי יש אובייקטים"
+      correct_answer: "יימחקו גם הם"
+      hints:
+        - "האם אובייקט יכול להתקיים בלי הסוג שלו?"
+      learn: "ה-CRD הוא ההגדרה של הסוג, וכל אובייקט מהסוג הזה תלוי בו."
+      solution: |
+        # מחיקת CRD מוחקת את כל האובייקטים מהסוג הזה, בכל ה-namespaces. לכן נזהרים מאוד עם זה בפרודקשן.
+  cleanup_commands:
+    - "kubectl delete namespace lab21 --wait=false"
+    - "kubectl delete crd websites.labs.example.com --ignore-not-found"

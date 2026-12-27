@@ -1,0 +1,260 @@
+# מבוסס על סרטון 15: Pull Image from Private Docker Registry in Kubernetes cluster
+# הערה: הסרטון משתמש ב-AWS ECR. כאן אין registry פרטי אמיתי, לכן המשימות בודקות את המבנה (Secret, imagePullSecrets)
+# ואת האבחון. משימת הבונוס (12) דורשת חשבון Docker Hub עם repository פרטי.
+lab:
+  title: "Lab 14: משיכת Image מ-Registry פרטי - Secret מסוג docker-registry ו-imagePullSecrets"
+  difficulty: "Intermediate"
+  estimated_time_minutes: 40
+  source_videos: [15]
+  initial_environment:
+    description: "namespace ריק בשם lab14."
+    setup_commands:
+      - "kubectl create namespace lab14"
+  tasks:
+    - id: 1
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "למה Kubernetes לא יכול למשוך Image מ-repository פרטי כמו שהוא מושך את mongo מ-Docker Hub?"
+      options: ["כי Kubernetes לא תומך ב-registries פרטיים", "כי ה-Node צריך פרטי התחברות ל-registry, ואין לו אותם", "כי צריך Ingress", "כי ה-Image גדול מדי"]
+      correct_answer: "כי ה-Node צריך פרטי התחברות ל-registry, ואין לו אותם"
+      hints:
+        - "מי בפועל מושך את ה-Image?"
+      video: {id: "asIS4KIs40M", t: 65}
+      solution: |
+        # ה-kubelet מושך את ה-Image ב-Node, וצריך credentials.
+    - id: 2
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "מה שני הצעדים שמוצגים בסרטון כדי למשוך Image פרטי?"
+      options: ["docker login ו-docker pull על ה-Node", "יצירת Secret עם פרטי ההתחברות, והוספת imagePullSecrets ל-Pod או ל-Deployment", "שינוי ה-Service ל-LoadBalancer", "הוספת env עם סיסמה"]
+      correct_answer: "יצירת Secret עם פרטי ההתחברות, והוספת imagePullSecrets ל-Pod או ל-Deployment"
+      hints:
+        - "Nana עושה שני דברים: יוצרת משאב אחד ומוסיפה שדה אחד"
+      video: {id: "asIS4KIs40M", t: 1121}
+      solution: |
+        # 1. Secret מסוג kubernetes.io/dockerconfigjson  2. spec.imagePullSecrets
+    - id: 3
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "מאיזה קובץ במחשב אפשר לבנות את ה-Secret אחרי docker login?"
+      options: ["~/.kube/config", "~/.docker/config.json", "/etc/hosts", "~/.ssh/id_rsa"]
+      correct_answer: "~/.docker/config.json"
+      hints:
+        - "אחרי docker login, Docker שומר את הטוקן בקובץ"
+      video: {id: "asIS4KIs40M", t: 521}
+      solution: |
+        # kubectl create secret generic my-registry-key --from-file=.dockerconfigjson=$HOME/.docker/config.json --type=kubernetes.io/dockerconfigjson
+    - id: 4
+      phase: "Imperative"
+      type: "action_check"
+      question: "צור Secret בשם my-registry-key מסוג docker-registry בשביל registry.lab14.local, עם משתמש labuser וסיסמה labpass."
+      specs:
+        - "Name: my-registry-key"
+        - "server: registry.lab14.local"
+        - "username: labuser, password: labpass"
+      validation_script: |
+        [ "$(kubectl -n lab14 get secret my-registry-key -o jsonpath='{.type}')" = "kubernetes.io/dockerconfigjson" ] &&
+        kubectl -n lab14 get secret my-registry-key -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | grep -q 'registry.lab14.local'
+      hints:
+        - "יש סוג Secret מיוחד ל-registry"
+      learn: "kubectl create secret docker-registry בונה Secret מסוג kubernetes.io/dockerconfigjson בפקודה אחת, בלי docker login (בסרטון Nana בונה אותו מקובץ config.json)."
+      video: {"id": "asIS4KIs40M", "t": 796}
+      solution: |
+        kubectl -n lab14 create secret docker-registry my-registry-key --docker-server=registry.lab14.local --docker-username=labuser --docker-password=labpass
+    - id: 5
+      phase: "Imperative"
+      type: "multiple_choice"
+      question: "פענח את .dockerconfigjson שבתוך ה-Secret. מה יש בשדה auth?"
+      options: ["הסיסמה מוצפנת", "username:password בקידוד base64", "טוקן חד-פעמי", "כלום"]
+      correct_answer: "username:password בקידוד base64"
+      hints:
+        - "פענוח כפול: Secret ב-base64, ובתוכו שדה auth שגם הוא base64"
+      learn: "base64 -d עושה את הפעולה ההפוכה ל-base64: מפענח טקסט מקודד בחזרה לטקסט רגיל."
+      video: {"id": "asIS4KIs40M", "t": 467}
+      solution: |
+        kubectl -n lab14 get secret my-registry-key -o yaml   # העתק את הערך של .dockerconfigjson
+        echo <הערך> | base64 -d                               # {"auths":{..."auth":"bGFidXNlcjpsYWJwYXNz"}}
+        echo bGFidXNlcjpsYWJwYXNz | base64 -d                # labuser:labpass
+    - id: 6
+      phase: "Declarative"
+      type: "action_check"
+      question: "כתוב Deployment בשם my-app (נשתמש ב-nginx:1.25 כתחליף ל-Image הפרטי) שמשתמש ב-my-registry-key דרך imagePullSecrets."
+      specs:
+        - "Deployment: my-app"
+        - "imagePullSecrets: my-registry-key"
+      validation_script: |
+        kubectl -n lab14 rollout status deploy/my-app --timeout=90s &&
+        [ "$(kubectl -n lab14 get deploy my-app -o jsonpath='{.spec.template.spec.imagePullSecrets[0].name}')" = "my-registry-key" ]
+      hints:
+        - |
+            imagePullSecrets נמצא ב-spec של ה-Pod, לצד containers
+            שלד:
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: ___
+              namespace: ___
+            spec:
+              selector:
+                matchLabels:
+                  app: ___
+              template:
+                metadata:
+                  labels:
+                    app: ___
+                spec:
+                  imagePullSecrets:
+                  - name: ___
+                  containers:
+                  - name: ___
+                    image: ___
+                    imagePullPolicy: ___
+      video: {"id": "asIS4KIs40M", "t": 1050}
+      solution: |
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: my-app, namespace: lab14}
+        spec:
+          selector: {matchLabels: {app: my-app}}
+          template:
+            metadata: {labels: {app: my-app}}
+            spec:
+              imagePullSecrets: [{name: my-registry-key}]
+              containers: [{name: my-app, image: "nginx:1.25", imagePullPolicy: Always}]
+    - id: 7
+      phase: "Declarative"
+      type: "action_check"
+      question: "במקום להוסיף imagePullSecrets לכל Deployment, חבר את my-registry-key ל-ServiceAccount בשם default ב-lab14, כך שכל Pod חדש יקבל אותו אוטומטית."
+      validation_script: |
+        kubectl -n lab14 get sa default -o jsonpath='{.imagePullSecrets[*].name}' | grep -qw my-registry-key &&
+        kubectl -n lab14 run sa-check-$RANDOM --image=nginx:1.25 --restart=Never --dry-run=server -o jsonpath='{.spec.imagePullSecrets[*].name}' | grep -qw my-registry-key
+      hints:
+        - "ל-ServiceAccount יש שדה imagePullSecrets, וכל Pod שמשתמש בו יורש אותו"
+      learn: "מעבר לסרטון: כל Pod רץ עם ServiceAccount (ברירת מחדל: default). imagePullSecrets שמוגדר על ה-ServiceAccount מתווסף אוטומטית לכל Pod חדש."
+      optional: true
+      solution: |
+        kubectl -n lab14 edit serviceaccount default
+        # הוסף ברמה העליונה (מתחת ל-metadata):
+        # imagePullSecrets:
+        # - name: my-registry-key
+    - id: 8
+      phase: "Declarative"
+      type: "multiple_choice"
+      question: "אפשר להשתמש ב-my-registry-key מ-Pod שנמצא ב-namespace בשם default?"
+      options: ["כן, Secrets גלובליים", "לא, צריך ליצור את ה-Secret גם ב-namespace של ה-Pod", "רק עם ClusterRole", "רק אם ה-Image ציבורי"]
+      correct_answer: "לא, צריך ליצור את ה-Secret גם ב-namespace של ה-Pod"
+      hints:
+        - "Secret שייך ל-namespace, בדיוק כמו ConfigMap"
+      video: {"id": "K3jNo4z5Jx8", "t": 538}
+      solution: |
+        # Secrets שייכים ל-namespace
+    - id: 9
+      phase: "Troubleshooting"
+      type: "multiple_choice"
+      pre_task_commands:
+        - "kubectl -n lab14 create deployment private-app --image=registry.lab14.invalid/team/private-app:1.0"
+      question: "ה-Deployment בשם private-app תקוע ב-ImagePullBackOff. מצא את השגיאה המדויקת ב-Events. מה הסיבה?"
+      hints:
+        - "ב-Events יש את השגיאה המדויקת של המשיכה"
+      learn: "ErrImagePull: no such host = DNS (שם registry שגוי). unauthorized = הרשאות. not found / manifest unknown = Image או tag לא קיים."
+      options: ["auth: אין הרשאות ל-registry", "notfound: ה-Image או ה-tag לא קיימים", "dns: שם ה-registry לא נפתר לכתובת", "quota: נגמרה המכסה של ה-namespace"]
+      correct_answer: "dns: שם ה-registry לא נפתר לכתובת"
+      video: {"id": "azuwXALfyRg", "t": 506}
+      solution: |
+        kubectl -n lab14 get pods
+        kubectl -n lab14 describe pod <private-app-pod>   # dial tcp: lookup registry.lab14.invalid: no such host
+    - id: 10
+      phase: "Troubleshooting"
+      type: "action_check"
+      pre_task_commands:
+        - "kubectl -n lab14 create secret generic bad-key --from-literal=.dockerconfigjson='{\"auths\":{}}'"
+      question: "מישהו יצר Secret בשם bad-key בשביל ה-registry, אבל Kubernetes לא משתמש בו בשביל imagePullSecrets. מה לא בסדר בו? צור אותו מחדש בצורה נכונה, עם אותם פרטים כמו my-registry-key."
+      validation_script: |
+        [ "$(kubectl -n lab14 get secret bad-key -o jsonpath='{.type}')" = "kubernetes.io/dockerconfigjson" ] &&
+        kubectl -n lab14 get secret bad-key -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | grep -q 'registry.lab14.local'
+      hints:
+        - "Kubernetes מזהה Secret של registry לפי ה-type שלו"
+      video: {"id": "asIS4KIs40M", "t": 796}
+      solution: |
+        kubectl -n lab14 get secret bad-key my-registry-key   # Opaque מול kubernetes.io/dockerconfigjson
+        kubectl -n lab14 delete secret bad-key
+        kubectl -n lab14 create secret docker-registry bad-key --docker-server=registry.lab14.local --docker-username=labuser --docker-password=labpass
+    - id: 11
+      phase: "Troubleshooting"
+      type: "action_check"
+      optional: true
+      question: "בונוס (דורש חשבון Docker Hub): דחוף Image ל-repository פרטי שלך, צור Secret בשם dockerhub-key ב-lab14, ופרוס Deployment בשם real-private שמושך אותו."
+      validation_script: |
+        kubectl -n lab14 rollout status deploy/real-private --timeout=120s &&
+        kubectl -n lab14 get deploy real-private -o jsonpath='{.spec.template.spec.imagePullSecrets[*].name}' | grep -qw dockerhub-key
+      hints:
+        - "דוחפים Image ל-Docker Hub ויוצרים Secret לשרת שלו"
+      solution: |
+        docker login
+        docker tag nginx:1.25 USERNAME/private-test:1.0 && docker push USERNAME/private-test:1.0
+        # ב-Docker Hub: להפוך את ה-repository לפרטי
+        kubectl -n lab14 create secret docker-registry dockerhub-key --docker-server=https://index.docker.io/v1/ --docker-username=USERNAME --docker-password=TOKEN
+        # Deployment בשם real-private (כמו במשימה 6) עם image: USERNAME/private-test:1.0 ו-imagePullSecrets: dockerhub-key
+        kubectl -n lab14 apply -f real-private.yaml
+    - id: 12
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "יצרת Secret תקין ל-registry פרטי, אבל שכחת להוסיף imagePullSecrets ל-Deployment. מה יהיה הסטטוס של ה-Pod?"
+      options:
+        - "Running"
+        - "Completed"
+        - "Pending"
+        - "ImagePullBackOff"
+      correct_answer: "ImagePullBackOff"
+      hints:
+        - "איך ה-Pod אמור לדעת שיש Secret כזה?"
+      video: {id: "asIS4KIs40M", t: 1050}
+      solution: |
+        # Secret לבד לא מספיק. ה-Pod משתמש בו רק אם הוא כתוב ב-imagePullSecrets.
+    - id: 13
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "הסיסמה ל-registry הוחלפה, וה-Secret בקלאסטר נשאר עם הישנה. ה-Pods של האפליקציה כבר רצים. מה יקרה?"
+      options:
+        - "כל ה-Pods ייפלו מיד"
+        - "הם ימשיכו לרוץ, אבל Pod חדש שצריך להוריד את ה-Image ייכשל"
+        - "ה-Secret יתעדכן לבד"
+        - "ה-Images יימחקו מה-Nodes"
+      correct_answer: "הם ימשיכו לרוץ, אבל Pod חדש שצריך להוריד את ה-Image ייכשל"
+      hints:
+        - "מתי בכלל פונים ל-registry?"
+      video: {id: "asIS4KIs40M", t: 65}
+      solution: |
+        # פונים ל-registry רק כשמורידים Image. לכן התקלה מתגלה באיחור, למשל כש-Pod עובר ל-Node אחר.
+    - id: 14
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ב-Secret רשומים פרטי ההתחברות של registry-a.com. ה-Image ב-Deployment הוא registry-b.com/app:1.0, גם הוא פרטי. מה יקרה?"
+      options:
+        - "ההורדה תיכשל, כי הפרטים שייכים ל-registry אחר"
+        - "ההורדה תצליח, כי הסיסמה נכונה"
+        - "Kubernetes יחפש את app ב-registry-a.com"
+        - "ה-Image יורד בלי הזדהות"
+      correct_answer: "ההורדה תיכשל, כי הפרטים שייכים ל-registry אחר"
+      hints:
+        - "מה עוד רשום ב-Secret חוץ ממשתמש וסיסמה?"
+      video: {id: "asIS4KIs40M", t: 467}
+      solution: |
+        # כל פרטי התחברות ב-Secret משויכים לכתובת של registry, והם משמשים רק עבורו.
+    - id: 15
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ב-Pod שני קונטיינרים: אחד מ-registry-a ואחד מ-registry-b, שניהם פרטיים. ב-imagePullSecrets יש רק את המפתח של registry-a. מה יופיע ב-READY?"
+      options:
+        - "2/2"
+        - "0/2"
+        - "1/2"
+        - "0/1"
+      correct_answer: "1/2"
+      hints:
+        - "כל קונטיינר מוריד את ה-Image שלו בנפרד"
+      video: {id: "asIS4KIs40M", t: 1121}
+      solution: |
+        # הראשון עולה והשני נתקע ב-ImagePullBackOff. imagePullSecrets הוא רשימה, ואפשר לכתוב בה כמה Secrets.
+  cleanup_commands:
+    - "kubectl delete namespace lab14"

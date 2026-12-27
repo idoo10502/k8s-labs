@@ -1,0 +1,224 @@
+# מבוסס על: Managed Kubernetes Cluster explained (k-V3_zxRasM), Deployment on LKE with Helm (JGtJj_nAA2s), AWS EKS (p6xDCz00TxU), Containers on AWS (AYAh6YDXuho)
+lab:
+  title: "Lab 25: Managed (EKS/AKS/GKE) מול Self-Managed - מעבדת מושגים + תרגול על Minikube"
+  difficulty: "Intermediate"
+  estimated_time_minutes: 45
+  source_videos: ["Managed K8s explained", "LKE + Helm demo", "AWS EKS", "Containers on AWS"]
+  helpers: |
+    https://youtu.be/k-V3_zxRasM   (Nana - Managed Kubernetes Cluster explained)
+    https://youtu.be/JGtJj_nAA2s   (Nana - Deployment on managed cluster with Helm)
+    https://youtu.be/p6xDCz00TxU   (Nana - Create cluster on AWS EKS)
+    https://youtu.be/AYAh6YDXuho   (Nana - ECS vs EKS vs Fargate vs ECR)
+    רוב המעבדה היא שאלות, כי EKS/AKS עולים כסף. המשימות המעשיות מדמות את ההבדלים על Minikube.
+  initial_environment:
+    description: "namespace בשם lab25 עם Deployment בשם web (nginx) ו-Service מסוג LoadBalancer בשם web-lb."
+    setup_commands:
+      - "kubectl create namespace lab25"
+      - "kubectl -n lab25 create deployment web --image=nginx:1.25"
+      - "kubectl -n lab25 expose deployment web --name=web-lb --type=LoadBalancer --port=80"
+  tasks:
+    - id: 1
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ב-Managed Kubernetes (EKS, AKS, GKE), מה ספק הענן מנהל בשבילך?"
+      options:
+        - "הכל, כולל האפליקציות"
+        - "את ה-Control Plane (API server, etcd, scheduler, controller-manager): זמינות, גיבוי ושדרוג. אתה מנהל את ה-Worker Nodes (או משתמש ב-Managed Node Groups / Fargate) ואת האפליקציות"
+        - "רק את ה-Worker Nodes"
+        - "רק את הרשת"
+      correct_answer: "את ה-Control Plane (API server, etcd, scheduler, controller-manager): זמינות, גיבוי ושדרוג. אתה מנהל את ה-Worker Nodes (או משתמש ב-Managed Node Groups / Fargate) ואת האפליקציות"
+      hints:
+        - "Managed = מישהו אחר מנהל את ה-Control Plane"
+      video: {id: "k-V3_zxRasM", t: 143}
+      solution: |
+        # Self-managed (kubeadm על VMs): אתה אחראי על הכל, כולל etcd (Lab 20) ושדרוגים
+    - id: 2
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "הרץ kubectl -n kube-system get pods. אילו מהם לא היית רואה ב-EKS?"
+      options:
+        - "coredns"
+        - "etcd, kube-apiserver, kube-scheduler, kube-controller-manager - הם רצים בחשבון של AWS, מחוץ לקלאסטר שלך"
+        - "kube-proxy"
+        - "את כולם היית רואה"
+      correct_answer: "etcd, kube-apiserver, kube-scheduler, kube-controller-manager - הם רצים בחשבון של AWS, מחוץ לקלאסטר שלך"
+      hints:
+        - "ב-Minikube ה-Control Plane רץ כ-Pods ב-kube-system"
+      video: {id: "k-V3_zxRasM", t: 143}
+      solution: |
+        kubectl -n kube-system get pods
+        # ב-EKS תראה: coredns, kube-proxy, aws-node (VPC CNI), ebs-csi...
+    - id: 3
+      phase: "Imperative"
+      type: "action_check"
+      question: "ה-Service בשם web-lb תקוע ב-EXTERNAL-IP: <pending>. בענן, ה-Cloud Controller Manager היה יוצר Load Balancer (למשל AWS ELB). ב-Minikube: הרץ minikube tunnel בטרמינל נפרד (חלון Git Bash חדש, ייתכן שיבקש הרשאות מנהל) וחכה שתופיע כתובת."
+      validation_script: |
+        for i in $(seq 1 12); do
+          ip=$(kubectl -n lab25 get svc web-lb -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+          [ -n "$ip" ] && echo "EXTERNAL-IP: $ip" && exit 0; sleep 5
+        done; echo "still pending - is minikube tunnel running?"; exit 1
+      hints:
+        - "minikube tunnel מדמה Load Balancer"
+      video: {id: "k-V3_zxRasM", t: 519}
+      solution: |
+        # חלון Git Bash נפרד:
+        minikube tunnel
+        # בטרמינל של המעבדה:
+        kubectl -n lab25 get svc web-lb
+        curl http://127.0.0.1    # או ה-EXTERNAL-IP שהופיע
+    - id: 4
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "כמה Load Balancers ייווצרו ב-AWS אם יש לך 10 Services מסוג LoadBalancer? ומה הפתרון המקובל?"
+      options:
+        - "1, תמיד"
+        - "10, וכל אחד עולה כסף. הפתרון: Ingress Controller אחד (מאחורי LB אחד) שמנתב לפי host/path ל-Services מסוג ClusterIP"
+        - "0"
+        - "10, אבל הם בחינם"
+      correct_answer: "10, וכל אחד עולה כסף. הפתרון: Ingress Controller אחד (מאחורי LB אחד) שמנתב לפי host/path ל-Services מסוג ClusterIP"
+      hints:
+        - "כל Service מסוג LoadBalancer = LB בענן"
+      video: {id: "k-V3_zxRasM", t: 519}
+      solution: |
+        # ב-EKS נפוץ: AWS Load Balancer Controller, ש-Ingress אחד = ALB אחד
+    - id: 5
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "הרץ kubectl get storageclass. ב-Minikube ה-provisioner הוא k8s.io/minikube-hostpath. מה יהיה ב-EKS?"
+      options:
+        - "גם hostpath"
+        - "ebs.csi.aws.com - כל PVC יוצר דיסק EBS אמיתי ב-AWS"
+        - "אין StorageClass ב-EKS"
+        - "NFS"
+      correct_answer: "ebs.csi.aws.com - כל PVC יוצר דיסק EBS אמיתי ב-AWS"
+      hints:
+        - "כל ענן מספק CSI driver משלו"
+      solution: |
+        kubectl get storageclass
+        # AKS: disk.csi.azure.com, GKE: pd.csi.storage.gke.io
+        # שים לב: EBS קשור ל-Availability Zone אחד. Pod שעובר ל-Node ב-AZ אחר לא יוכל לחבר אותו
+    - id: 6
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "מה ההבדל בין EKS עם Managed Node Group לבין EKS עם Fargate?"
+      options:
+        - "אין הבדל"
+        - "Node Group = מכונות EC2 שאתה רואה ומשלם עליהן גם כשהן ריקות. Fargate = אין Nodes לנהל, משלמים לפי Pod (אבל אין DaemonSets ויש מגבלות)"
+        - "Fargate רק ל-Windows"
+        - "Node Group יותר זול תמיד"
+      correct_answer: "Node Group = מכונות EC2 שאתה רואה ומשלם עליהן גם כשהן ריקות. Fargate = אין Nodes לנהל, משלמים לפי Pod (אבל אין DaemonSets ויש מגבלות)"
+      hints:
+        - "Fargate = בלי Nodes לנהל"
+      video: {id: "AYAh6YDXuho", t: 479}
+      solution: |
+        # עוד אפשרות: ECS = מתזמר הקונטיינרים של AWS עצמה (לא Kubernetes)
+    - id: 7
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "איך מתחברים לקלאסטר EKS חדש עם kubectl?"
+      options:
+        - "minikube start"
+        - "aws eks update-kubeconfig --name CLUSTER --region REGION. זה מוסיף cluster, user (עם exec של aws eks get-token) ו-context ל-kubeconfig"
+        - "מעתיקים את etcd"
+        - "ssh ל-Node ומריצים שם kubectl"
+      correct_answer: "aws eks update-kubeconfig --name CLUSTER --region REGION. זה מוסיף cluster, user (עם exec של aws eks get-token) ו-context ל-kubeconfig"
+      hints:
+        - "AWS CLI מוסיף את הקלאסטר ל-kubeconfig"
+      video: {id: "k-V3_zxRasM", t: 269}
+      solution: |
+        # יצירת קלאסטר: eksctl create cluster, Terraform (מומלץ), או הקונסולה
+        # AKS: az aks get-credentials, GKE: gcloud container clusters get-credentials
+    - id: 8
+      phase: "Imperative"
+      type: "action_check"
+      optional: true
+      question: "בונוס (צריך עוד כ-2GB זיכרון פנוי): תרגול עבודה עם כמה קלאסטרים, כמו dev ו-prod בענן. הרם קלאסטר שני בשם lab25 (minikube start -p lab25 --memory=2g), ובדוק שיש לך שני contexts. בסוף חזור ל-context בשם minikube."
+      validation_script: |
+        kubectl config get-contexts lab25 >/dev/null &&
+        kubectl --context=lab25 get nodes >/dev/null &&
+        [ "$(kubectl config current-context)" = "minikube" ]
+      hints:
+        - "minikube יכול להריץ כמה קלאסטרים עם profiles"
+      learn: "context = לאיזה קלאסטר kubectl מדבר. kubectl config get-contexts מציג את כולם (* = הנוכחי), use-context מחליף. תמיד בדוק context לפני delete!"
+      solution: |
+        minikube start -p lab25 --memory=2g
+        kubectl config get-contexts
+        kubectl --context=lab25 get nodes
+        kubectl config use-context minikube
+        # בעבודה אמיתית: kubectx / kubens, ותמיד לבדוק באיזה context אתה לפני delete!
+    - id: 9
+      phase: "Troubleshooting"
+      type: "multiple_choice"
+      question: "מתי דווקא נבחר Self-Managed (kubeadm, k3s, Rancher) ולא Managed?"
+      options:
+        - "אף פעם"
+        - "On-premise / Air-gapped, דרישות רגולציה, שליטה מלאה ב-Control Plane והגדרות שלו, או עלות בקנה מידה גדול. המחיר: צריך צוות שמנהל שדרוגים, גיבויי etcd ותקלות"
+        - "כשרוצים פחות עבודה"
+        - "רק לסביבת פיתוח"
+      correct_answer: "On-premise / Air-gapped, דרישות רגולציה, שליטה מלאה ב-Control Plane והגדרות שלו, או עלות בקנה מידה גדול. המחיר: צריך צוות שמנהל שדרוגים, גיבויי etcd ותקלות"
+      hints:
+        - "מה Managed לוקח ממך, ומה נותן?"
+      solution: |
+        # כלל אצבע: אם אין סיבה חזקה, Managed. זמן הצוות יקר יותר מ-$0.10 לשעה ל-Control Plane של EKS
+    - id: 10
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "יצרת קלאסטר EKS עם Managed Node Group של 3 מכונות. מה תראה ב-kubectl get nodes?"
+      options:
+        - "3 Nodes, כולם workers"
+        - "4 Nodes, אחד מהם control-plane"
+        - "6 Nodes"
+        - "Node אחד, כמו ב-Minikube"
+      correct_answer: "3 Nodes, כולם workers"
+      hints:
+        - "איפה רץ ה-Control Plane?"
+      video: {id: "k-V3_zxRasM", t: 143}
+      solution: |
+        # ה-Control Plane מנוהל אצל AWS ולא מופיע ברשימה. רואים רק את ה-Worker Nodes שלך.
+    - id: 11
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ל-Node Group יש 2 מכונות קבועות, בלי autoscaler. הן מלאות, והגדלת Deployment ב-3 רפליקות. מה יקרה?"
+      options:
+        - "AWS יוסיף מכונה לבד"
+        - "Pods אחרים יימחקו כדי לפנות מקום"
+        - "ה-Pods החדשים יישארו ב-Pending"
+        - "ה-Control Plane יריץ אותם"
+      correct_answer: "ה-Pods החדשים יישארו ב-Pending"
+      hints:
+        - "מי אחראי ל-Worker Nodes?"
+      video: {id: "k-V3_zxRasM", t: 143}
+      solution: |
+        # גם ב-Managed, גודל ה-Node Group באחריותך. כדי להוסיף Nodes אוטומטית צריך Cluster Autoscaler או Karpenter.
+    - id: 12
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "ב-EKS מחקת Service מסוג LoadBalancer עם kubectl delete svc. מה יקרה ל-Load Balancer ב-AWS?"
+      options:
+        - "יישאר, וצריך למחוק אותו ידנית"
+        - "יעבור ל-Service אחר"
+        - "יהפוך ל-NodePort"
+        - "יימחק גם הוא"
+      correct_answer: "יימחק גם הוא"
+      hints:
+        - "מי יצר אותו מלכתחילה?"
+      video: {id: "k-V3_zxRasM", t: 519}
+      solution: |
+        # אותו רכיב שיצר את ה-Load Balancer מוחק אותו. לכן מוחקים את ה-Services לפני שמוחקים קלאסטר, אחרת הוא עלול להישאר ולעלות כסף.
+    - id: 13
+      phase: "Inspection"
+      type: "multiple_choice"
+      question: "עברת מ-EKS ל-AKS עם אותם קבצים. באחד מהם יש PVC עם storageClassName: gp3, class של AWS. מה יקרה ל-PVC ב-AKS?"
+      options:
+        - "ייווצר דיסק ב-AWS"
+        - "הוא יישאר ב-Pending, כי אין class כזה"
+        - "Azure יתרגם את השם"
+        - "ייווצר דיסק ב-Azure בשם gp3"
+      correct_answer: "הוא יישאר ב-Pending, כי אין class כזה"
+      hints:
+        - "מה קרה ב-Lab 07 כשה-StorageClass לא היה קיים?"
+      solution: |
+        # Deployment ו-Service עוברים בין עננים בלי שינוי, אבל StorageClass והגדרות של Load Balancer תלויים בספק.
+  cleanup_commands:
+    - "kubectl delete namespace lab25 --wait=false"
+    - "minikube profile list 2>/dev/null | grep -q ' lab25 ' && minikube delete -p lab25; kubectl config use-context minikube"
