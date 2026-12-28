@@ -14,13 +14,24 @@ lab:
       kubectl -n lab24 exec deploy/sleep -c sleep -- sh -c 'for i in $(seq 20); do curl -s reviews; done' | sort | uniq -c
   initial_environment:
     description: "ההקמה מתקינה Istio (istio-base + istiod) ב-istio-system, ויוצרת ב-namespace lab24 שתי גרסאות של reviews (v1, v2), Service בשם reviews ו-Deployment בשם sleep לבדיקות. ה-namespace עדיין לא חלק מה-Mesh."
+    heavy: "Istio"
+    required:
+      istio-system: [deployment/istiod]
+      lab24: [deployment/reviews-v1, deployment/reviews-v2, service/reviews, deployment/sleep]
+      lab24-legacy: [pod/legacy]
+    required_checks:
+      - name: "Helm"
+        check: "helm version"
+        help: "לא מותקן במחשב. התקנה: winget install Helm.Helm, ואז לפתוח מחדש את START-LABS."
+        manual: true
     setup_commands:
       - "helm repo add istio https://istio-release.storage.googleapis.com/charts >/dev/null 2>&1; helm repo update >/dev/null && echo repo ok"
       - "helm status istio-base -n istio-system >/dev/null 2>&1 || helm install istio-base istio/base -n istio-system --create-namespace --set defaultRevision=default"
       - "helm status istiod -n istio-system >/dev/null 2>&1 || helm install istiod istio/istiod -n istio-system --wait --timeout 4m"
-      - "kubectl create namespace lab24 && kubectl create namespace lab24-legacy"
+      - "kubectl create namespace lab24"
+      - "kubectl create namespace lab24-legacy"
       - |
-        kubectl apply -n lab24 -f - <<'YAML'
+        kubectl create -n lab24 -f - <<'YAML'
         apiVersion: apps/v1
         kind: Deployment
         metadata: {name: reviews-v1}
@@ -290,6 +301,8 @@ lab:
       phase: "Troubleshooting"
       type: "action_check"
       question: "מוזרקת תקלה: מישהו עדכן את ה-VirtualService ועכשיו חלק מהבקשות מחזירות שגיאה 503. מצא ותקן (החזר 90/10 בין v1 ל-v2 + חוק ה-tester)."
+      pre_requires:
+        lab24: [virtualservice/reviews]
       pre_task_commands:
         - "kubectl -n lab24 patch vs reviews --type=json -p='[{\"op\":\"replace\",\"path\":\"/spec/http/1/route/1/destination/subset\",\"value\":\"v3\"}]' || kubectl -n lab24 patch vs reviews --type=json -p='[{\"op\":\"replace\",\"path\":\"/spec/http/0/route/1/destination/subset\",\"value\":\"v3\"}]'"
       validation_script: |

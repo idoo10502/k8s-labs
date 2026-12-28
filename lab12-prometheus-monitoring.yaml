@@ -7,6 +7,16 @@ lab:
   source_videos: [17, 21]
   initial_environment:
     description: "helm מותקן. שני namespaces ריקים: lab12-monitoring לסטאק הניטור ו-lab12-app לאפליקציה."
+    required:
+      lab12-monitoring: []
+      lab12-app: []
+    required_checks:
+      - name: "Helm"
+        check: "helm version"
+        help: "לא מותקן במחשב. התקנה: winget install Helm.Helm, ואז לפתוח מחדש את START-LABS."
+        manual: true
+      - name: "helm repo: prometheus-community"
+        check: "helm repo list | grep -q prometheus-community"
     setup_commands:
       - "helm repo add prometheus-community https://prometheus-community.github.io/helm-charts"
       - "helm repo update"
@@ -205,6 +215,8 @@ lab:
     - id: 9
       phase: "Troubleshooting"
       type: "action_check"
+      pre_requires:
+        lab12-app: [deployment/mongodb-exporter-prometheus-mongodb-exporter]
       pre_task_commands:
         - "kubectl -n lab12-app label servicemonitor -l app.kubernetes.io/name=prometheus-mongodb-exporter release=prometheus --overwrite"
       question: "ה-Target של MongoDB נעלם מ-Prometheus. מצא מה השתנה ותקן (אל תתקין מחדש)."
@@ -219,6 +231,8 @@ lab:
     - id: 10
       phase: "Troubleshooting"
       type: "action_check"
+      pre_requires:
+        lab12-app: [deployment/mongodb-exporter-prometheus-mongodb-exporter]
       pre_task_commands:
         - "for sm in $(kubectl -n lab12-app get servicemonitor -l app.kubernetes.io/name=prometheus-mongodb-exporter -o name); do kubectl -n lab12-app patch $sm --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/endpoints/0/port\",\"value\":\"metric\"}]'; done"
       question: "שוב אין מטריקות של MongoDB, אבל הפעם ה-Label תקין. מצא ותקן."

@@ -6,10 +6,12 @@ lab:
   source_videos: [7]
   initial_environment:
     description: "ב-lab02 רצים שני זוגות של Deployment ו-Service: blog (תקין) ו-shop (ה-Service שלו שבור בשני מקומות)."
+    required:
+      lab02: [deployment/blog, service/blog-svc, deployment/shop, service/shop-svc]
     setup_commands:
       - "kubectl create namespace lab02"
       - |
-        cat <<'EOF' | kubectl apply -n lab02 -f -
+        cat <<'EOF' | kubectl create -n lab02 -f -
         apiVersion: apps/v1
         kind: Deployment
         metadata: {name: blog}

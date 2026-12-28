@@ -6,6 +6,8 @@ lab:
   source_videos: [9]
   initial_environment:
     description: "ב-namespace בשם lab05-db רץ Redis עם Service בשם redis, ויש בו ConfigMap בשם db-config."
+    required:
+      lab05-db: [deployment/redis, service/redis, configmap/db-config]
     setup_commands:
       - "kubectl create namespace lab05-db"
       - "kubectl -n lab05-db create deployment redis --image=redis:7"
@@ -185,6 +187,8 @@ lab:
     - id: 9
       phase: "Troubleshooting"
       type: "action_check"
+      pre_requires:
+        lab05-app: []
       pre_task_commands:
         - "kubectl -n lab05-app create deployment worker --image=busybox:1.36 -- sleep 36000"
         - "kubectl -n lab05-app patch deploy worker --type=json -p '[{\"op\":\"add\",\"path\":\"/spec/template/spec/containers/0/envFrom\",\"value\":[{\"configMapRef\":{\"name\":\"db-config\"}}]}]'"
@@ -211,6 +215,8 @@ lab:
     - id: 10
       phase: "Troubleshooting"
       type: "action_check"
+      pre_requires:
+        lab05-app: [deployment/client, resourcequota/pod-quota]
       pre_task_commands:
         - "kubectl -n lab05-app scale deployment client --replicas=4"
       question: "ה-Deployment בשם client הוגדל ל-4 רפליקות, אבל לא כולן עולות. מצא למה, ותקן כך שכל ה-Pods ב-namespace ירוצו (המכסה צריכה להישאר, אבל אפשר להגדיל אותה)."

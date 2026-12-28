@@ -8,7 +8,7 @@ lab:
     https://youtu.be/ha3LjlD6g7g   (Nana - Kubernetes Operator simply explained)
     https://kubernetes.io/docs/concepts/extend-kubernetes/operator/
 
-    ---- operator.yaml (ה-Operator עצמו. שמור כקובץ והחל במשימה 5) ----
+    ---- operator.yaml (ה-Operator עצמו. הקובץ כבר נוצר לך ב-workspace, מחילים אותו במשימה 6) ----
     apiVersion: apps/v1
     kind: Deployment
     metadata: {name: website-operator, namespace: lab21}
@@ -37,8 +37,42 @@ lab:
               done
   initial_environment:
     description: "namespace ריק בשם lab21. במהלך המעבדה תגדיר סוג משאב חדש (Website), ותריץ Operator שהופך כל Website ל-Deployment ושומר עליו."
+    required:
+      lab21: []
+    required_checks:
+      - name: "workspace/operator.yaml"
+        check: "[ -f operator.yaml ]"
     setup_commands:
       - "kubectl create namespace lab21"
+      - |
+        [ -f operator.yaml ] || cat > operator.yaml <<'OPERATOR'
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: website-operator, namespace: lab21}
+        spec:
+          replicas: 1
+          selector: {matchLabels: {app: website-operator}}
+          template:
+            metadata: {labels: {app: website-operator}}
+            spec:
+              serviceAccountName: website-operator
+              containers:
+              - name: operator
+                image: alpine/k8s:1.35.11
+                command: ["/bin/sh", "-c"]
+                args:
+                - |
+                  echo "website-operator started"
+                  while true; do
+                    for w in $(kubectl get websites -o jsonpath='{.items[*].metadata.name}'); do
+                      img=$(kubectl get website $w -o jsonpath='{.spec.image}')
+                      rep=$(kubectl get website $w -o jsonpath='{.spec.replicas}')
+                      uid=$(kubectl get website $w -o jsonpath='{.metadata.uid}')
+                      printf 'apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: %s\n  labels: {managed-by: website-operator}\n  ownerReferences:\n  - {apiVersion: labs.example.com/v1, kind: Website, name: %s, uid: %s}\nspec:\n  replicas: %s\n  selector: {matchLabels: {website: %s}}\n  template:\n    metadata: {labels: {website: %s}}\n    spec:\n      containers:\n      - {name: web, image: %s}\n' "$w" "$w" "$uid" "$rep" "$w" "$w" "$img" | kubectl apply -f - || echo "reconcile of $w FAILED"
+                    done
+                    sleep 10
+                  done
+        OPERATOR
   tasks:
     - id: 1
       phase: "Inspection"
@@ -288,6 +322,9 @@ lab:
       phase: "Troubleshooting"
       type: "action_check"
       question: "מוזרקת תקלה: נוצר Website בשם shop, אבל ה-Deployment שלו לא נוצר. בדוק את הלוגים של ה-Operator ותקן."
+      pre_requires:
+        _cluster: [customresourcedefinition/websites.labs.example.com]
+        lab21: [deployment/website-operator]
       pre_task_commands:
         - |
           kubectl apply -f - <<'YAML'

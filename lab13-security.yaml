@@ -7,6 +7,13 @@ lab:
   source_videos: [23]
   initial_environment:
     description: "קלאסטר Minikube עם Calico. ב-lab13 רצים Pods בשם frontend, backend ו-intruder, ו-Service בשם backend על פורט 80."
+    required:
+      lab13: [pod/backend, service/backend, pod/frontend, pod/intruder]
+    required_checks:
+      - name: "Calico"
+        check: "kubectl -n kube-system get pods -l k8s-app=calico-node | grep -q Running"
+        help: "לא נמצא בקלאסטר, ובלעדיו NetworkPolicy לא נאכף והמשימות עליו לא יעברו. התקנה (מוחקת את הקלאסטר הקיים!): minikube delete ואז minikube start --cni=calico"
+        manual: true
     setup_commands:
       - "kubectl get pods -n kube-system -l k8s-app=calico-node"
       - "kubectl create namespace lab13"

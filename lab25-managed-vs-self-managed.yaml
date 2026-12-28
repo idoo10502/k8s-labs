@@ -12,6 +12,8 @@ lab:
     רוב המעבדה היא שאלות, כי EKS/AKS עולים כסף. המשימות המעשיות מדמות את ההבדלים על Minikube.
   initial_environment:
     description: "namespace בשם lab25 עם Deployment בשם web (nginx) ו-Service מסוג LoadBalancer בשם web-lb."
+    required:
+      lab25: [deployment/web, service/web-lb]
     setup_commands:
       - "kubectl create namespace lab25"
       - "kubectl -n lab25 create deployment web --image=nginx:1.25"
