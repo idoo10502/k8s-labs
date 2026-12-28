@@ -11,6 +11,9 @@ lab:
     אם kubectl top לא עובד, חכה דקה-שתיים אחרי ההקמה.
   initial_environment:
     description: "namespace בשם lab16 עם Deployment בשם web (nginx), ו-Deployment בשם norequests עם HPA שלא עובד. metrics-server מופעל."
+    required:
+      kube-system: [deployment/metrics-server]
+      lab16: [deployment/web, deployment/norequests, horizontalpodautoscaler/norequests]
     setup_commands:
       - "minikube addons enable metrics-server"
       - "kubectl create namespace lab16"

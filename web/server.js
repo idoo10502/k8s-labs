@@ -67,6 +67,79 @@ async function runList(cmds) {
 }
 
 
+// ---------- lab environment (prerequisites) ----------
+// initial_environment.required:        { <namespace>: [kind/name, ...], _cluster: [kind/name, ...] }
+// initial_environment.required_checks: [{ name, check (bash, exit 0 = fine), help, manual }]   manual = the site can't create it
+// The setup commands only create what is missing ("create", never "apply"), so running them again keeps the user's work.
+const AUTO_CONTEXT = 'minikube'; // without a click, resources are only ever created in this kubectl context
+const shq = s => `'${String(s).replace(/'/g, `'\\''`)}'`;
+const objKey = (ns, o) => `${ns} ${o}`;
+
+function statusScript(required, checks) {
+  const out = [
+    'echo "__CTX__ $(kubectl config current-context 2>/dev/null)"',
+    `kubectl get namespaces --request-timeout=10s -o jsonpath='{range .items[*]}__NS__ {.metadata.name} {.status.phase}{"\\n"}{end}' </dev/null || { echo __DOWN__; exit 0; }`,
+  ];
+  for (const [ns, objs] of Object.entries(required || {})) {
+    if (!objs?.length) continue;
+    const scope = ns === '_cluster' ? '' : `-n ${shq(ns)} `;
+    out.push(`kubectl ${scope}get ${objs.map(shq).join(' ')} --ignore-not-found --request-timeout=20s -o name </dev/null 2>/dev/null | sed ${shq(`s|^|__OBJ__ ${ns} |`)}`);
+  }
+  (checks || []).forEach((c, i) => out.push(`( ${c.check}\n) </dev/null >/dev/null 2>&1 && echo "__CHK__ ${i}"`));
+  return out.join('\n') + '\nexit 0';
+}
+async function envStatus(required, checks) {
+  const lines = (await runBash(statusScript(required, checks), 60000)).output.split(/\r?\n/);
+  const pick = tag => lines.filter(l => l.startsWith(tag + ' ')).map(l => l.slice(tag.length + 1).trim());
+  const context = pick('__CTX__')[0] || '';
+  const nss = new Map(pick('__NS__').map(l => l.split(' ')));
+  if (lines.includes('__DOWN__') || !nss.size) return { cluster: false, context, missing: [], terminating: [] };
+  // "deployment.apps/redis" -> "deployment/redis"
+  const have = new Set(pick('__OBJ__').map(l => { const [ns, o] = l.split(' '); return objKey(ns, o.replace(/^([^./]+)\.[^/]*\//, '$1/')); }));
+  const passed = new Set(pick('__CHK__').map(Number));
+  const missing = [], terminating = [];
+  for (const [ns, objs] of Object.entries(required || {})) {
+    const gone = nss.get(ns) === 'Terminating';
+    if (gone) terminating.push(ns);
+    if (ns !== '_cluster' && (gone || !nss.has(ns))) missing.push({ name: `namespace/${ns}` });
+    for (const o of objs || []) if (gone || !have.has(objKey(ns, o))) missing.push({ ns: ns === '_cluster' ? '' : ns, name: o });
+  }
+  (checks || []).forEach((c, i) => { if (!passed.has(i)) missing.push({ name: c.name, help: c.help, manual: !!c.manual }); });
+  return { cluster: true, context, missing, terminating };
+}
+// A create command that only failed because the resource is already there is not a failure.
+function markExisting(r) {
+  const bad = r.output.split(/\r?\n/).filter(l => /error|fail|invalid|forbidden|not found|refused|timed? ?out/i.test(l) && !/already ?exists/i.test(l));
+  return { ...r, exists: r.code !== 0 && /already ?exists/i.test(r.output) && !bad.length };
+}
+async function runCreate(cmds) {
+  const results = (await runList(cmds)).results.map(markExisting);
+  return { ok: results.every(r => r.code === 0 || r.exists), results };
+}
+async function ensureEnv(lab, auto) {
+  const env = lab.initial_environment || {}, declared = !!(env.required || env.required_checks);
+  const before = await envStatus(env.required, env.required_checks);
+  const reply = (extra, st = before) => ({ ok: false, created: [], results: [], context: st.context, missing: st.missing.filter(m => !m.manual), manual: st.missing.filter(m => m.manual), ...extra });
+  if (!before.cluster) return reply({ reason: 'cluster' });
+  const todo = before.missing.filter(m => !m.manual);
+  if (declared && !todo.length) return reply({ ok: true });
+  if (auto && before.context !== AUTO_CONTEXT) return reply({ reason: 'context' });
+  for (const ns of before.terminating) await runBash(`kubectl wait --for=delete ${shq('namespace/' + ns)} --timeout=180s </dev/null`, 200000);
+  const run = await runCreate(env.setup_commands);
+  if (!declared) return reply({ ok: run.ok, results: run.results, reason: run.ok ? undefined : 'setup' });
+  const after = await envStatus(env.required, env.required_checks);
+  const left = new Set(after.missing.map(m => objKey(m.ns, m.name)));
+  const ok = after.cluster && !after.missing.some(m => !m.manual);
+  return reply({ ok, reason: ok ? undefined : after.cluster ? 'setup' : 'cluster', results: run.results, created: todo.filter(m => !left.has(objKey(m.ns, m.name))) }, after);
+}
+// setup / cleanup / fault injection of one lab never overlap (two tabs, quick clicks)
+const labQueue = new Map();
+function inLabQueue(file, fn) {
+  const p = (labQueue.get(file) || Promise.resolve()).then(fn);
+  labQueue.set(file, p.catch(() => {}));
+  return p;
+}
+
 // ---------- check diagnostics ----------
 // Splits "A &&\nB &&\nC" chains into steps, so a failed check can say which condition failed.
 // Semantics stay the same: each chain short-circuits, and the script's exit code is unchanged.
@@ -155,12 +228,21 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, loadLab(url.searchParams.get('file')));
     }
     if (req.method === 'POST' && url.pathname === '/api/run') {
-      const { file, kind, taskId } = await readBody(req);
+      const { file, kind, taskId, auto } = await readBody(req);
       const lab = loadLab(file);
       const task = (lab.tasks || []).find(t => String(t.id) === String(taskId));
-      if (kind === 'setup') return send(res, 200, await runList(lab.initial_environment?.setup_commands));
-      if (kind === 'cleanup') return send(res, 200, await runList(lab.cleanup_commands));
-      if (kind === 'pre' && task) return send(res, 200, await runList(task.pre_task_commands));
+      if (kind === 'env') return send(res, 200, await envStatus(lab.initial_environment?.required, lab.initial_environment?.required_checks));
+      if (kind === 'setup') return send(res, 200, await inLabQueue(file, () => ensureEnv(lab, auto === true)));
+      if (kind === 'cleanup') return send(res, 200, await inLabQueue(file, () => runList(lab.cleanup_commands)));
+      if (kind === 'pre' && task) return send(res, 200, await inLabQueue(file, async () => {
+        // the fault is injected into things the user built in earlier tasks: say so when they are not there
+        if (task.pre_requires) {
+          const s = await envStatus(task.pre_requires);
+          if (!s.cluster) return { ok: false, reason: 'cluster', results: [] };
+          if (s.missing.length) return { ok: false, reason: 'needs', missing: s.missing, results: [] };
+        }
+        return runCreate(task.pre_task_commands);
+      }));
       if (kind === 'check' && task?.validation_script) {
         const inst = instrument(task.validation_script);
         const r = await runBash(inst ? inst.script : task.validation_script);

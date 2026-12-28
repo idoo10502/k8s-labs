@@ -11,6 +11,8 @@ lab:
     kubectl -n lab17 exec client -- sh -c 'for i in $(seq 10); do curl -s SERVICE_NAME; done'
   initial_environment:
     description: "namespace ריק בשם lab17 ו-Pod בשם client (עם curl) לבדיקות. האפליקציה היא hashicorp/http-echo שמחזירה את הטקסט שמקבלת ב--text, כך שקל לראות איזו גרסה עונה."
+    required:
+      lab17: [pod/client]
     setup_commands:
       - "kubectl create namespace lab17"
       - "kubectl -n lab17 run client --image=curlimages/curl:8.10.1 --command -- sleep 36000"
@@ -171,6 +173,8 @@ lab:
       phase: "Troubleshooting"
       type: "action_check"
       question: "מוזרקת תקלה: מישהו עדכן את shop ל-Image שלא קיים. בדוק שהאתר עדיין עונה (למה?), ואז החזר את ה-Deployment למצב תקין."
+      pre_requires:
+        lab17: [deployment/shop]
       pre_task_commands:
         - "kubectl -n lab17 set image deploy/shop app=hashicorp/http-echo:9.9-broken"
       validation_script: |

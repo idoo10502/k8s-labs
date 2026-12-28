@@ -139,6 +139,78 @@ async function openLab(file, task) {
   load(); loadExam();
   $('output').innerHTML = '';
   renderHeader(); renderEnv(); showTask(task ?? st.current ?? 0); renderModuleBanner();
+  if (envJobs.has(file)) return; // an injected-fault task already started it
+  if (st.cleaned) envNote('off', 'הסביבה נוקתה. כדי לתרגל שוב, לחץ "הקמת סביבה".');
+  else if (labFinished()) envNote('off', 'המעבדה הושלמה, אז הסביבה לא מוקמת לבד. כדי לתרגל שוב, לחץ "הקמת סביבה".');
+  else ensureEnv({ auto: true });
+}
+const labFinished = () => (lab.tasks || []).filter(t => !t.optional).every(t => st.done[t.id]);
+
+// ---------- lab environment: created automatically when a lab opens ----------
+const envReady = new Set(), envDeclined = new Set(), envJobs = new Map(), envLast = new Map();
+const objList = a => a.map(m => `<code dir="ltr" style="display:block;text-align:left">${esc((m.ns ? m.ns + ': ' : '') + m.name)}</code>`).join('');
+const manualNote = a => (a || []).map(m => `<div dir="auto">⚠ ${esc(m.name)}: ${esc(m.help || 'חסר')}</div>`).join('');
+function envNote(kind, html) {
+  const el = $('envStatus'); if (!el) return;
+  envLast.set(labFile, [kind, html]); // survives a redraw of the lab header
+  el.className = 'banner ' + ({ ok: 'pass', warn: 'warn', bad: 'fail' }[kind] || '');
+  el.innerHTML = html;
+  const busy = kind === 'busy';
+  $('setupBtn').disabled = $('cleanupBtn').disabled = busy;
+  $('setupBtn').textContent = kind === 'ok' ? '↻ בדוק את הסביבה שוב' : '▶ הקמת סביבה';
+}
+// auto = nobody clicked: only in the minikube context, and big installs can be cancelled first
+function ensureEnv(opt = {}) {
+  const file = labFile;
+  if (!envJobs.has(file)) envJobs.set(file, runEnsure(file, lab, opt).finally(() => envJobs.delete(file)));
+  return envJobs.get(file);
+}
+async function runEnsure(file, theLab, { auto }) {
+  const here = () => labFile === file;
+  const show = (kind, html) => here() && envNote(kind, html);
+  show('busy', '⏳ בודק שכל מה שהמעבדה צריכה קיים, ויוצר את מה שחסר... (עד כמה דקות בפעם הראשונה)');
+  let r;
+  try {
+    if (auto && theLab.initial_environment?.heavy) {
+      const s = await api('/api/run', { file, kind: 'env' });
+      if (s.cluster && s.missing.some(m => !m.manual) && !(await heavyCountdown(file, theLab))) {
+        envDeclined.add(file);
+        show('off', 'ההתקנה בוטלה. כשתרצה להתחיל, לחץ "הקמת סביבה".');
+        return { ok: false, created: [] };
+      }
+      show('busy', '⏳ מתקין את הסביבה... זה יכול לקחת כמה דקות.');
+    }
+    r = await api('/api/run', { file, kind: 'setup', auto: !!auto });
+  } catch (e) { r = { ok: false, reason: 'server', created: [], results: [] }; }
+  const s = here() ? st : JSON.parse(localStorage.getItem('k8slab:' + file) || '{"done":{},"pre":{},"current":0}');
+  s.setup = !!r.ok;
+  if (r.ok) { delete s.cleaned; envReady.add(file); envDeclined.delete(file); } else envReady.delete(file);
+  // the namespace was gone, so faults injected into it earlier are gone too
+  if (r.created?.some(m => m.name.startsWith('namespace/'))) s.pre = {};
+  localStorage.setItem('k8slab:' + file, JSON.stringify(s));
+  if (!here()) return r;
+  if (!r.created) show('warn', 'האתר עודכן, אבל השרת שלו עדיין רץ בגרסה הישנה. סגור את החלון של START-LABS, פתח אותו מחדש ורענן את הדף.');
+  else if (r.ok) {
+    show(r.manual?.length ? 'warn' : 'ok', (r.created?.length ? `✓ הסביבה מוכנה. נוצרו עכשיו: ${objList(r.created)}` : '✓ הסביבה מוכנה, הכול קיים.') + manualNote(r.manual));
+  } else if (r.reason === 'cluster') show('bad', '✗ אין חיבור לקלאסטר, אז הסביבה לא הוקמה. פתח את Docker Desktop, הרץ בטרמינל <code dir="ltr">minikube start</code>, ואז לחץ "הקמת סביבה".');
+  else if (r.reason === 'context') show('warn', `kubectl מחובר עכשיו ל-<code dir="ltr">${esc(r.context || '?')}</code> ולא ל-minikube, אז לא יצרתי בו כלום לבד. חסר: ${objList(r.missing)}כדי לחזור: <code dir="ltr">kubectl config use-context minikube</code>, ואז לחץ "הקמת סביבה".`);
+  else if (r.reason === 'server') show('bad', '✗ אין תשובה מהאתר. ודא שהחלון של START-LABS פתוח, ואז רענן את הדף.');
+  else show('bad', `✗ הסביבה לא הוקמה במלואה.${r.missing?.length ? ' עדיין חסר: ' + objList(r.missing) : ''}${manualNote(r.manual)}<div>הפרטים למטה. אפשר ללחוץ "הקמת סביבה" כדי לנסות שוב.</div>`);
+  if (r.results?.length) resultBox('הקמת סביבה', r, r.ok);
+  return r;
+}
+function heavyCountdown(file, theLab) {
+  return new Promise(resolve => {
+    let left = 15;
+    const stop = v => { clearInterval(timer); resolve(v); };
+    const draw = () => {
+      if (labFile !== file || !$('envStatus')) return stop(false);
+      envNote('busy', `⏳ המעבדה מתקינה <b>${esc(theLab.initial_environment.heavy)}</b> (כבד, כמה דקות). ההתקנה מתחילה בעוד ${left} שניות. <button class="mini" id="envGo">התחל עכשיו</button> <button class="mini" id="envNo">לא עכשיו</button>`);
+      $('envGo').onclick = () => stop(true); $('envNo').onclick = () => stop(false);
+    };
+    const timer = setInterval(() => { if (--left <= 0) stop(true); else draw(); }, 1000);
+    draw();
+  });
 }
 function renderHeader() {
   const m = steps.find(x => x.kind === 'lab' && x.lab === labFile)?.m;
@@ -159,8 +231,9 @@ function renderEnv() {
   const helpers = lab.helpers ? `<details><summary>עזרים</summary><pre dir="ltr">${esc(typeof lab.helpers === 'string' ? lab.helpers : JSON.stringify(lab.helpers, null, 2))}</pre></details>` : '';
   $('envBox').innerHTML = `
     <p dir="auto">${esc(env.description || '')}</p>
+    <div id="envStatus" class="hidden" dir="rtl" role="status"></div>
     <div class="row">
-      <button id="setupBtn" class="primary">${st.setup ? '✓ הסביבה הוקמה (להקים שוב)' : '▶ הקמת סביבה'}</button>
+      <button id="setupBtn" class="primary">▶ הקמת סביבה</button>
       <button id="cleanupBtn">🧹 ניקוי בסוף</button>
       <button id="resetBtn" class="ghost">איפוס התקדמות</button>
       <button id="examBtn" title="כל המשימות נגד שעון, בלי רמזים ובלי בדיקות, ציון בסוף (כמו CKA)">🎓 מצב מבחן</button>
@@ -176,19 +249,21 @@ function renderEnv() {
     </ul></details>
     <details><summary>פקודות ההקמה</summary><pre dir="ltr">${esc((env.setup_commands || []).join('\n'))}</pre></details>
     ${helpers}`;
-  $('setupBtn').onclick = async () => {
-    const r = await runWithOutput('הקמת סביבה', { kind: 'setup' }, $('setupBtn'));
-    st.setup = true; save(); renderEnv();
-    if (!r.ok) note('חלק מפקודות ההקמה נכשלו. אם Minikube כבוי: פתח את Docker Desktop והרץ בטרמינל minikube start', 'warn');
-  };
+  $('setupBtn').onclick = () => ensureEnv();
+  if (envLast.has(labFile)) envNote(...envLast.get(labFile));
   $('cleanupBtn').onclick = async () => {
     if (!confirm('למחוק את כל המשאבים של המעבדה?')) return;
-    await runWithOutput('ניקוי', { kind: 'cleanup' }, $('cleanupBtn'));
-    st.setup = false; st.pre = {}; save(); renderEnv();
+    const file = labFile;
+    envNote('busy', '⏳ מנקה...');
+    await runWithOutput('ניקוי', { kind: 'cleanup' });
+    envReady.delete(file);
+    if (labFile !== file) return;
+    st.setup = false; st.cleaned = true; st.pre = {}; save();
+    envNote('off', 'הסביבה נוקתה. כדי לתרגל שוב, לחץ "הקמת סביבה".');
   };
   $('examBtn').onclick = startExam;
   $('examBtn').disabled = inExam();
-  $('resetBtn').onclick = () => { if (confirm('לאפס את ההתקדמות במעבדה הזו?')) { localStorage.removeItem(key()); load(); renderEnv(); showTask(0); } };
+  $('resetBtn').onclick = () => { if (confirm('לאפס את ההתקדמות במעבדה הזו?')) { localStorage.removeItem(key()); load(); renderEnv(); showTask(0); ensureEnv({ auto: true }); } };
 }
 
 // ---------- tasks ----------
@@ -330,11 +405,18 @@ async function showTask(i) {
   renderTaskBar();
 }
 async function runPre(t, force) {
-  if (!st.setup && !force) { note('קודם לחץ על "הקמת סביבה" למעלה, ואז חזור למשימה הזו כדי שהתקלה תוזרק.', 'warn'); return; }
+  const file = labFile;
+  if (!envReady.has(file)) {
+    if (!force && (st.cleaned || envDeclined.has(file))) return;
+    if (!(await ensureEnv({ auto: !force })).ok) return;
+    if (labFile !== file || lab.tasks[st.current]?.id !== t.id) return; // user moved on meanwhile
+  }
   const r = await runWithOutput(`הזרקת תקלה למשימה ${t.id}`, { kind: 'pre', taskId: t.id });
-  if (r.ok || force) { st.pre[t.id] = true; save(); }
+  if (labFile !== file) return;
+  if (r.reason === 'needs') return note(`התקלה במשימה ${t.id} עוד לא הוזרקה, כי היא מתבססת על מה שבונים במשימות קודמות. חסר: ${r.missing.map(m => (m.ns ? m.ns + ': ' : '') + m.name).join(', ')}. השלם אותן ואז לחץ "הזרק שוב".`, 'warn');
+  if (r.ok) { st.pre[t.id] = true; save(); }
 }
-async function check(t) {
+async function check(t, retried) {
   if (st.done[t.id] && !inExam()) return;
   const res = $('result');
   if (t.type === 'multiple_choice') {
@@ -357,6 +439,18 @@ async function check(t) {
   catch (e) { r = { ok: false, results: [{ cmd: 'validation_script', code: -1, output: String(e) }] }; }
   if (btn) btn.disabled = false;
   if (lab.tasks[st.current] !== t) return r; // user moved to another task meanwhile
+  // maybe it failed because part of the environment is missing, which is not the user's mistake: create it and check again
+  if (!r.ok && !retried && !live?.envChecked && !envDeclined.has(labFile)) {
+    if (live) live.envChecked = true;
+    const s = await api('/api/run', { file: labFile, kind: 'env' }).catch(() => ({}));
+    if (lab.tasks[st.current] !== t) return r;
+    if (s.cluster && s.missing.some(m => !m.manual)) {
+      res.innerHTML = '<div class="banner">⏳ חלק מהסביבה של המעבדה היה חסר. יוצר אותו ובודק שוב...</div>';
+      const e = await ensureEnv({ auto: true });
+      if (lab.tasks[st.current] !== t) return r;
+      if (e.created?.length) return check(t, true);
+    }
+  }
   lastCheck[t.id] = r.ok ? 'pass' : 'fail'; renderTaskBar();
   const log = (r.results || []).map(x => `<span class="c">$ ${esc(x.cmd)}</span>  <span class="${x.code === 0 ? 'p' : 'f'}">[exit ${x.code}]</span>\n${esc(x.output)}`).join('\n') || esc(r.error || '');
   const logBox = `<details class="fullLog"><summary>📄 הצג לוג מלא של הבדיקה</summary><pre dir="ltr">${log}</pre></details>`;
@@ -478,12 +572,14 @@ const inExam = () => !!exam && exam.file === labFile;
 const examAnswered = t => t.type === 'multiple_choice' ? exam?.mc[t.id] != null : false;
 function saveExam() { localStorage.setItem(examKey(), JSON.stringify(exam)); }
 function loadExam() { try { exam = JSON.parse(localStorage.getItem(examKey()) || 'null'); } catch { exam = null; } clearInterval(examTimer); if (exam) examTimer = setInterval(tickExam, 1000); }
-function startExam() {
+async function startExam() {
   const min = +lab.estimated_time_minutes || 60;
   if (!confirm(`מצב מבחן: ${min} דקות לכל המשימות, בלי רמזים, פתרונות ובדיקות. הציון יחושב כשתגיש (עובר: 66%). להתחיל?`)) return;
+  const file = labFile;
+  await ensureEnv({ auto: true }); // before the clock starts
+  if (labFile !== file) return;
   exam = { file: labFile, end: Date.now() + min * 60000, mc: {} }; saveExam(); loadExam();
   stopLive(); $('output').innerHTML = '';
-  if (!st.setup) note('לפני שמתחילים: לחץ "הקמת סביבה" (השעון כבר רץ).', 'warn');
   renderHeader(); renderEnv(); showTask(0); toast('🎓 בהצלחה!');
 }
 function tickExam() {
@@ -538,12 +634,20 @@ async function runWithOutput(title, body, btn, quietOnPass) {
   try { r = await api('/api/run', { file: labFile, ...body }); }
   catch (e) { r = { ok: false, results: [{ cmd: '', code: -1, output: String(e) }] }; }
   if (btn) btn.disabled = false;
+  fillResult(box, title, r);
+  if (r.ok && quietOnPass) box.open = false;
+  return r;
+}
+function resultBox(title, r, closed) {
+  const box = document.createElement('details');
+  box.open = !closed; box.className = 'run'; box.innerHTML = '<summary></summary>';
+  $('output').prepend(box); fillResult(box, title, r);
+}
+function fillResult(box, title, r) {
   box.querySelector('summary').textContent = `${r.ok ? '✓' : '✗'} ${title}`;
   box.classList.add(r.ok ? 'pass' : 'fail');
   box.insertAdjacentHTML('beforeend', (r.results || []).map(x =>
-    `<pre dir="ltr"><span class="c">$ ${esc(x.cmd)}</span>  <span class="${x.code === 0 ? 'p' : 'f'}">[exit ${x.code}]</span>\n${esc(x.output)}</pre>`).join('') || `<pre>${esc(r.error || '')}</pre>`);
-  if (r.ok && quietOnPass) box.open = false;
-  return r;
+    `<pre dir="ltr"><span class="c">$ ${esc(x.cmd)}</span>  <span class="${x.code === 0 || x.exists ? 'p' : 'f'}">${x.exists ? '[already exists, kept]' : `[exit ${x.code}]`}</span>\n${esc(x.output)}</pre>`).join('') || `<pre>${esc(r.error || '')}</pre>`);
 }
 
 // ---------- learning path (videos -> lab, in order) ----------

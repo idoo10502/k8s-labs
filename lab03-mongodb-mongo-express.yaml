@@ -6,6 +6,8 @@ lab:
   source_videos: [8]
   initial_environment:
     description: "namespace ריק בשם lab03. בסוף המעבדה תהיה בו אפליקציה מלאה: מסד נתונים פנימי וממשק ווב חיצוני, עם Secret ו-ConfigMap."
+    required:
+      lab03: []
     setup_commands:
       - "kubectl create namespace lab03"
   tasks:
@@ -338,6 +340,8 @@ lab:
     - id: 10
       phase: "Troubleshooting"
       type: "action_check"
+      pre_requires:
+        lab03: [configmap/mongodb-configmap, deployment/mongo-express]
       pre_task_commands:
         - "kubectl -n lab03 patch cm mongodb-configmap -p '{\"data\":{\"database_url\":\"mongodb-svc\"}}'"
         - "kubectl -n lab03 rollout restart deploy/mongo-express"

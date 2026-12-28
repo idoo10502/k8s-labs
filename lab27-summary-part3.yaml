@@ -5,6 +5,9 @@ lab:
   estimated_time_minutes: 50
   initial_environment:
     description: "namespace בשם sum3 עם Pod בשם client (curl) לבדיקות. בונים API שמחזיר את הגרסה שלו, ומשלבים Probes, HPA, PDB, Rolling Update ו-Canary."
+    required:
+      sum3: [pod/client]
+      kube-system: [deployment/metrics-server]
     setup_commands:
       - "kubectl create namespace sum3"
       - "minikube addons enable metrics-server >/dev/null 2>&1; echo metrics-server ok"
@@ -148,6 +151,8 @@ lab:
     - id: 5
       phase: "Troubleshooting"
       type: "action_check"
+      pre_requires:
+        sum3: [deployment/api]
       pre_task_commands:
         - "kubectl -n sum3 patch deploy api --type=json -p='[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/image\",\"value\":\"hashicorp/http-echo:no-such-tag\"}]'"
       question: "מוזרקת תקלה: מישהו עדכן את api ל-Image שלא קיים. ודא שהאתר עדיין עונה v2, והחזר את ה-Deployment לגרסה התקינה הקודמת בפקודה אחת."

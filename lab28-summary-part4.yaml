@@ -5,6 +5,14 @@ lab:
   estimated_time_minutes: 55
   initial_environment:
     description: "צריך Minikube עם Calico (כמו ב-Lab 18). ב-sum4 רצים frontend, backend ו-db (nginx), וב-sum4-ext רץ Pod בשם outsider. המטרה: לנעול את התעבורה, לתת הרשאות מינימליות ולהוסיף סוג משאב חדש."
+    required:
+      sum4: [deployment/frontend, service/frontend, deployment/backend, service/backend, deployment/db, service/db]
+      sum4-ext: [pod/outsider]
+    required_checks:
+      - name: "Calico"
+        check: "kubectl -n kube-system get pods -l k8s-app=calico-node | grep -q Running"
+        help: "לא נמצא בקלאסטר, ובלעדיו NetworkPolicy לא נאכף והמשימות עליו לא יעברו. התקנה (מוחקת את הקלאסטר הקיים!): minikube delete ואז minikube start --cni=calico"
+        manual: true
     setup_commands:
       - "kubectl create namespace sum4"
       - "kubectl create namespace sum4-ext"
