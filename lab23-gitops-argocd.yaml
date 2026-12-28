@@ -16,9 +16,13 @@ lab:
       kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo
   initial_environment:
     description: "ההקמה מתקינה ArgoCD ב-namespace בשם argocd ויוצרת namespace ריק בשם lab23 שאליו ArgoCD יפרוס."
+    heavy: "ArgoCD"
+    required:
+      argocd: [deployment/argocd-server, deployment/argocd-repo-server, statefulset/argocd-application-controller]
+      lab23: []
     setup_commands:
       - "kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f -"
-      - "kubectl apply -n argocd --server-side --force-conflicts -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml >/dev/null && echo argocd installed"
+      - "kubectl -n argocd get deploy/argocd-server deploy/argocd-repo-server statefulset/argocd-application-controller >/dev/null 2>&1 || kubectl apply -n argocd --server-side --force-conflicts -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml >/dev/null && echo argocd installed"
       - "kubectl create namespace lab23"
   tasks:
     - id: 1
@@ -149,6 +153,8 @@ lab:
       phase: "Troubleshooting"
       type: "multiple_choice"
       question: "מוזרק שינוי ידני: מישהו הריץ kubectl scale ל-guestbook-ui ל-5 רפליקות. חכה 30 שניות והרץ kubectl -n lab23 get deploy. מה קרה?"
+      pre_requires:
+        lab23: [deployment/guestbook-ui]
       pre_task_commands:
         - "kubectl -n lab23 scale deploy guestbook-ui --replicas=5"
       options:

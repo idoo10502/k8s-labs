@@ -20,13 +20,25 @@ lab:
       curl -s -G --data-urlencode 'query=up' http://localhost:9090/api/v1/query
   initial_environment:
     description: "ההקמה מתקינה kube-prometheus-stack (release בשם monitoring ב-namespace monitoring) אם עוד לא מותקן, ויוצרת namespace בשם lab22 עם אפליקציה בשם podinfo שחושפת מדדים ב-/metrics."
+    heavy: "Prometheus + Grafana"
+    required:
+      monitoring: [deployment/monitoring-grafana, service/monitoring-kube-prometheus-prometheus]
+      lab22: [deployment/podinfo, service/podinfo]
+    required_checks:
+      - name: "Helm"
+        check: "helm version"
+        help: "לא מותקן במחשב. התקנה: winget install Helm.Helm, ואז לפתוח מחדש את START-LABS."
+        manual: true
     setup_commands:
       - "helm repo add prometheus-community https://prometheus-community.github.io/helm-charts >/dev/null 2>&1; helm repo update >/dev/null && echo repo ok"
-      - "if helm status monitoring -n lab12-monitoring >/dev/null 2>&1; then echo 'ERROR: the stack from Lab 12 is still installed. Run Lab 12 cleanup first (helm uninstall monitoring -n lab12-monitoring)'; exit 1; fi"
-      - "helm status monitoring -n monitoring >/dev/null 2>&1 || helm install monitoring prometheus-community/kube-prometheus-stack -n monitoring --create-namespace"
+      - |
+        if helm status monitoring -n lab12-monitoring >/dev/null 2>&1; then
+          echo 'ERROR: the stack from Lab 12 is still installed. Run Lab 12 cleanup first (helm uninstall monitoring -n lab12-monitoring)'; exit 1
+        fi
+        helm status monitoring -n monitoring >/dev/null 2>&1 || helm install monitoring prometheus-community/kube-prometheus-stack -n monitoring --create-namespace
       - "kubectl create namespace lab22"
       - |
-        kubectl apply -n lab22 -f - <<'YAML'
+        kubectl create -n lab22 -f - <<'YAML'
         apiVersion: apps/v1
         kind: Deployment
         metadata: {name: podinfo}
@@ -239,6 +251,8 @@ lab:
       phase: "Troubleshooting"
       type: "action_check"
       question: "מוזרקת תקלה: podinfo ירד ל-0 רפליקות. ודא שה-Alert בשם PodinfoDown עובר ל-FIRING (ב-Prometheus תחת Alerts, או ב-Alertmanager), ואז החזר את podinfo לרפליקה אחת."
+      pre_requires:
+        lab22: [prometheusrule/podinfo-alerts]
       pre_task_commands:
         - "kubectl -n lab22 scale deploy podinfo --replicas=0"
       validation_script: |

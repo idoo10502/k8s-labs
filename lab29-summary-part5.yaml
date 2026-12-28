@@ -5,6 +5,8 @@ lab:
   estimated_time_minutes: 35
   initial_environment:
     description: "מעבדה קלה שלא דורשת ArgoCD או Istio מותקנים: תרחישים מהעבודה האמיתית, ועבודה עם contexts ו-labels. namespace בשם sum5."
+    required:
+      sum5: [deployment/shop]
     setup_commands:
       - "kubectl create namespace sum5"
       - "kubectl -n sum5 create deployment shop --image=nginx:1.25 --replicas=2"

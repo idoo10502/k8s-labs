@@ -9,10 +9,12 @@ lab:
     https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/
   initial_environment:
     description: "namespace בשם lab15 עם שלושה Deployments בעייתיים: worker (נופל כל חצי דקה), api (לא מקבל תעבורה) ו-legacy (אפליקציה שעולה לאט ונהרגת לפני שהיא מספיקה לעלות)."
+    required:
+      lab15: [deployment/worker, deployment/api, service/api, deployment/legacy, pod/client]
     setup_commands:
       - "kubectl create namespace lab15"
       - |
-        kubectl apply -n lab15 -f - <<'YAML'
+        kubectl create -n lab15 -f - <<'YAML'
         apiVersion: apps/v1
         kind: Deployment
         metadata: {name: worker}
@@ -217,6 +219,8 @@ lab:
       phase: "Declarative"
       type: "multiple_choice"
       question: "מוזרקת תקלה: נמחק קובץ index.html בתוך אחד מ-Pods של web, ולכן nginx מחזיר 403. חכה 30 שניות והרץ kubectl -n lab15 get pods -l app=web. מה קרה?"
+      pre_requires:
+        lab15: [deployment/web]
       pre_task_commands:
         - "kubectl -n lab15 exec $(kubectl -n lab15 get pod -l app=web -o name | head -1) -- rm /usr/share/nginx/html/index.html"
       options:

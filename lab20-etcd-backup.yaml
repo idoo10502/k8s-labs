@@ -14,6 +14,9 @@ lab:
       $E member list
   initial_environment:
     description: "namespace בשם lab20 עם Deployment בשם important ו-Secret בשם db-pass. etcd של Minikube זמין לקריאה דרך kubectl exec."
+    required:
+      lab20: [deployment/important, secret/db-pass]
+      kube-system: [pod/etcd-minikube]
     setup_commands:
       - "kubectl create namespace lab20"
       - "kubectl -n lab20 create deployment important --image=nginx:1.25 --replicas=2"

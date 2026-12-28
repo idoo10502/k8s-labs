@@ -5,6 +5,9 @@ lab:
   estimated_time_minutes: 50
   initial_environment:
     description: "namespace ריק בשם sum2. בונים אפליקציה שלמה: מסד Redis עם סיסמה, אתר nginx שמקבל את התוכן מ-ConfigMap, Services ו-Ingress, ובסוף מתקנים תקלות. אין רמזים לפי מעבדה, תצטרך לזכור!"
+    required:
+      sum2: []
+      ingress-nginx: [deployment/ingress-nginx-controller]
     setup_commands:
       - "kubectl create namespace sum2"
       - "minikube addons enable ingress >/dev/null 2>&1; echo ingress addon ok"
@@ -297,6 +300,8 @@ lab:
     - id: 7
       phase: "Troubleshooting"
       type: "action_check"
+      pre_requires:
+        sum2: [service/web]
       pre_task_commands:
         - "kubectl -n sum2 patch svc web -p '{\"spec\":{\"selector\":{\"app\":\"wbe\"}}}'"
       question: "מוזרקת תקלה: האתר הפסיק לענות, אבל ה-Pods של web רצים. מצא ותקן."
@@ -310,6 +315,8 @@ lab:
     - id: 8
       phase: "Troubleshooting"
       type: "action_check"
+      pre_requires:
+        sum2: [secret/db-secret]
       pre_task_commands:
         - |
           cat <<'YAML' | kubectl apply -f -

@@ -13,12 +13,23 @@ lab:
     בדיקת חיבור: kubectl -n lab18 exec frontend -- curl -s -m 3 backend
   initial_environment:
     description: "ב-namespace בשם lab18: Pod בשם frontend (curl), Deployment בשם backend ו-Deployment בשם db (שניהם nginx) עם Services. ב-namespace בשם lab18-other יש Pod בשם intruder."
+    required:
+      lab18: [pod/frontend, deployment/backend, service/backend, deployment/db, service/db]
+      lab18-other: [pod/intruder]
+    required_checks:
+      - name: "Calico"
+        check: "kubectl -n kube-system get pods -l k8s-app=calico-node | grep -q Running"
+        help: "לא נמצא בקלאסטר, ובלעדיו NetworkPolicy לא נאכף והמשימות עליו לא יעברו. התקנה (מוחקת את הקלאסטר הקיים!): minikube delete ואז minikube start --cni=calico"
+        manual: true
     setup_commands:
       - "kubectl -n kube-system get pods -l k8s-app=calico-node | grep -q Running || echo 'WARNING: calico not found. NetworkPolicy will NOT be enforced. Run: minikube delete && minikube start --cni=calico'"
-      - "kubectl create namespace lab18 && kubectl create namespace lab18-other"
+      - "kubectl create namespace lab18"
+      - "kubectl create namespace lab18-other"
       - "kubectl -n lab18 run frontend --image=curlimages/curl:8.10.1 --labels=role=frontend --command -- sleep 36000"
-      - "kubectl -n lab18 create deployment backend --image=nginx:1.25 && kubectl -n lab18 expose deployment backend --port=80"
-      - "kubectl -n lab18 create deployment db --image=nginx:1.25 && kubectl -n lab18 expose deployment db --port=80"
+      - "kubectl -n lab18 create deployment backend --image=nginx:1.25"
+      - "kubectl -n lab18 expose deployment backend --port=80"
+      - "kubectl -n lab18 create deployment db --image=nginx:1.25"
+      - "kubectl -n lab18 expose deployment db --port=80"
       - "kubectl -n lab18-other run intruder --image=curlimages/curl:8.10.1 --command -- sleep 36000"
       - "kubectl -n lab18 wait --for=condition=Ready pod --all --timeout=120s"
   tasks:
