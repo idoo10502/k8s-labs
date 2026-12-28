@@ -8,6 +8,8 @@ lab:
   source_videos: [15]
   initial_environment:
     description: "namespace ריק בשם lab14."
+    required:
+      lab14: []
     setup_commands:
       - "kubectl create namespace lab14"
   tasks:

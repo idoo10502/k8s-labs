@@ -6,13 +6,16 @@ lab:
   source_videos: [10]
   initial_environment:
     description: "תוסף ה-Ingress של Minikube מופעל. ב-lab06 רצות שתי אפליקציות: app-a שמחזירה A ו-app-b שמחזירה B, כל אחת עם Service על פורט 80."
+    required:
+      ingress-nginx: [deployment/ingress-nginx-controller]
+      lab06: [deployment/app-a, service/app-a-svc, deployment/app-b, service/app-b-svc]
     setup_commands:
       - "minikube addons enable ingress"
       - "kubectl -n ingress-nginx rollout status deploy/ingress-nginx-controller --timeout=180s"
       - "kubectl create namespace lab06"
       - |
         for x in a b; do
-        cat <<EOF | kubectl apply -n lab06 -f -
+        cat <<EOF | kubectl create -n lab06 -f -
         apiVersion: apps/v1
         kind: Deployment
         metadata: {name: app-$x}

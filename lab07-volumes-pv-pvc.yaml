@@ -6,6 +6,8 @@ lab:
   source_videos: [13]
   initial_environment:
     description: "namespace ריק בשם lab07. ב-Minikube יש StorageClass ברירת מחדל שיוצר נפחים באופן דינמי."
+    required:
+      lab07: []
     setup_commands:
       - "kubectl create namespace lab07"
   tasks:

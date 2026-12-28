@@ -6,11 +6,20 @@ lab:
   source_videos: [11, 19]
   initial_environment:
     description: "helm מותקן במחשב. namespace ריק בשם lab10, ותיקיית עבודה ~/k8s-labs-work/lab10 עם קובץ values שבור בשם bad-values.yaml."
+    required:
+      lab10: []
+    required_checks:
+      - name: "Helm"
+        check: "helm version"
+        help: "לא מותקן במחשב. התקנה: winget install Helm.Helm, ואז לפתוח מחדש את START-LABS."
+        manual: true
+      - name: "~/k8s-labs-work/lab10/bad-values.yaml"
+        check: "[ -f ~/k8s-labs-work/lab10/bad-values.yaml ]"
     setup_commands:
       - "helm version"
       - "kubectl create namespace lab10"
       - "mkdir -p ~/k8s-labs-work/lab10"
-      - "printf 'replicaCount: two\\nimage:\\n  tag: \"1.25\"\\n' > ~/k8s-labs-work/lab10/bad-values.yaml"
+      - "[ -f ~/k8s-labs-work/lab10/bad-values.yaml ] || printf 'replicaCount: two\\nimage:\\n  tag: \"1.25\"\\n' > ~/k8s-labs-work/lab10/bad-values.yaml"
   tasks:
     - id: 1
       phase: "Inspection"
@@ -146,6 +155,8 @@ lab:
     - id: 10
       phase: "Troubleshooting"
       type: "action_check"
+      pre_requires:
+        lab10: [deployment/web1-webapp]
       pre_task_commands:
         - "helm install web4 ~/k8s-labs-work/lab10/webapp -n lab10 --set image.tag=does-not-exist"
       question: "ה-release בשם web4 הותקן, אבל ה-Pod שלו לא עולה. תקן אותו דרך helm (לא עם kubectl edit)."

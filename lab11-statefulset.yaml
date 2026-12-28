@@ -6,6 +6,8 @@ lab:
   source_videos: [16]
   initial_environment:
     description: "namespace ריק בשם lab11. StorageClass בשם standard זמין."
+    required:
+      lab11: []
     setup_commands:
       - "kubectl create namespace lab11"
   tasks:

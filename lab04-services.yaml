@@ -6,11 +6,13 @@ lab:
   source_videos: [22]
   initial_environment:
     description: "ב-lab04 רץ Deployment בשם web (3 רפליקות של nginx) ו-Deployment בשם api (http-echo). יש גם שני Services שבורים: legacy-svc ו-api-svc."
+    required:
+      lab04: [deployment/web, deployment/api, service/legacy-svc, service/api-svc]
     setup_commands:
       - "kubectl create namespace lab04"
       - "kubectl -n lab04 create deployment web --image=nginx:1.25 --replicas=3 --port=80"
       - |
-        cat <<'EOF' | kubectl apply -n lab04 -f -
+        cat <<'EOF' | kubectl create -n lab04 -f -
         apiVersion: apps/v1
         kind: Deployment
         metadata: {name: api}

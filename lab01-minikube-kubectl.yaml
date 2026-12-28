@@ -6,6 +6,8 @@ lab:
   source_videos: [5, 6]
   initial_environment:
     description: "קלאסטר Minikube רץ. ב-namespace בשם lab01 יש Deployment תקין בשם web, Deployment שבור בשם api, ו-Pod בשם vault שמחזיק קובץ סודי."
+    required:
+      lab01: [deployment/web, deployment/api, pod/vault]
     setup_commands:
       - "minikube status"
       - "kubectl create namespace lab01"
